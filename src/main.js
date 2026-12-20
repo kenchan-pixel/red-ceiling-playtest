@@ -71,6 +71,10 @@ export class RedCeilingApp {
         document.querySelector('.sortie-card.selected')?.scrollIntoView({block:'nearest'});
       }
     }
+    if(params.has('hangar') && !shot) {
+      this.briefing(AIRCRAFT_SPECS[params.get('hangar')]?.id ?? 'vx-17');
+      this.inspect(true);
+    }
     const rotation = matchMedia('(orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 650px)');
     const orient = () => {
       this.game.rotationBlocked = rotation.matches;
@@ -153,6 +157,7 @@ export class RedCeilingApp {
     const order = ORDERS[s.id];
     const levels = this.fitAircraft(id,slot);
     const spec = this.game.spec;
+    document.getElementById('bay-id').innerHTML='<small>CV–14  /  AIR WING 14 &nbsp; ◢◢◢</small><strong>'+spec.code+'</strong><b>'+spec.name+'</b><em>'+spec.role+'</em>';
     const left = this.hangar().points - levels.reduce((a,b)=>a+b,0);
     const el = key => document.getElementById('ops-'+key);
     el('meta').textContent = 'OPS / '+s.code+'   ·   '+s.weather.replaceAll('_',' ')+'   ·   '+s.startMode.replace('_',' ')+'   ·   FUEL '+(s.fuelStart ?? 100)+'%';
@@ -167,7 +172,7 @@ export class RedCeilingApp {
     el('fleet').replaceChildren(...Object.values(AIRCRAFT_SPECS).map(a=>{
       const b = document.createElement('button');
       b.setAttribute('aria-pressed',a.id===id);
-      b.innerHTML = '<b>'+a.code+'</b> '+a.name+'<br>'+a.ammoMissile+' MSL · '+a.abMaxKts+' KT<br>'+a.ammoGun+' GUN · '+a.ammoFlare+' FLR';
+      b.innerHTML = '<b>'+a.code+'</b> '+a.name+'<br>'+a.ammoMissile+' MSL · '+a.abMaxKts+' KT<span><br>'+a.ammoGun+' GUN · '+a.ammoFlare+' FLR</span>';
       b.onclick = ()=>this.briefing(a.id);
       return b;
     }));
@@ -175,7 +180,7 @@ export class RedCeilingApp {
     el('points').textContent = 'REFIT  /  '+left+' PT FREE  ·  Each jet gets +1 per first clear, +1 per first S. Tap to upgrade or reset.';
     el('mods').replaceChildren(...['Accel '+Math.round(spec.acceleration*100)+'%', 'Damage taken '+Math.round(spec.armour*100)+'%', 'Tank '+spec.tank+'%'].map((label,i)=>{
       const b = document.createElement('button');
-      b.textContent = label+' · '+levels[i]+'/2';
+      b.innerHTML = '<span>'+label+'</span><strong>'+['ENGINE','ARMOUR','FUEL'][i]+'</strong><i>'+('▰ '.repeat(levels[i])+'▱ '.repeat(2-levels[i]))+'</i> '+levels[i]+'/2';
       b.disabled = !left && !levels[i];
       b.onclick = ()=>this.briefing(id,i);
       return b;
@@ -184,7 +189,30 @@ export class RedCeilingApp {
     if (!modal.open) { modal.showModal(); modal.querySelector('.ops-body').scrollTop = 0; }
   }
 
+  inspect(on) {
+    this.game.inspecting=on;
+    document.getElementById('orders').classList.toggle('inspection',on);
+    document.getElementById('bay-switch').textContent=on?'BRIEFING':'HANGAR';
+  }
+
   bindUI() {
+    const dialog=document.getElementById('orders');
+    document.getElementById('bay-open').onclick=()=>{this.briefing();this.inspect(true)};
+    document.getElementById('bay-switch').onclick=()=>this.inspect(!this.game.inspecting);
+    dialog.addEventListener('close',()=>this.inspect(false));
+    let lastX=null;
+    dialog.onpointerdown=e=>{
+      if(this.game.inspecting && !e.target.closest('button') && e.clientX>innerWidth*.36) {
+        lastX=e.clientX;dialog.setPointerCapture(e.pointerId);
+      }
+    };
+    dialog.onpointermove=e=>{
+      if(lastX===null || !this.game.bay)return;
+      this.game.bay.angle+=(e.clientX-lastX)*.009;
+      lastX=e.clientX;
+    };
+    dialog.onlostpointercapture=()=>{lastX=null};
+    dialog.onpointerup=dialog.onpointercancel=()=>{lastX=null};
     document.getElementById('ops-back').onclick = ()=>document.getElementById('orders').close();
     document.getElementById('ops-go').onclick = ()=>{
       document.getElementById('orders').close();

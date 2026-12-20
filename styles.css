@@ -1515,3 +1515,47 @@ body.touch-ui .touch-legend {
 #menu-overlay .flight-school summary{font-size:0}
 #menu-overlay .flight-school summary::after{content:'▸  FLIGHT SCHOOL';font-size:12px}
 @media(max-height:540px){#menu-overlay .flight-brief{width:57%}#menu-overlay #brief-name{font-size:18px}#menu-overlay .sortie-card-top{font-size:0}#menu-overlay .sortie-card-top::before{content:attr(data-code);font-size:11px}}
+
+#bay-id,body:has(.inspection) #menu-overlay{display:none}
+#orders.inspection[open]{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:none;padding:0;background:linear-gradient(90deg,#030c18fa,#071320ec 26%,transparent 50%),linear-gradient(0deg,#020d1cf2,transparent 31%);touch-action:none;overflow:hidden}
+#orders.inspection::backdrop{background:transparent}
+.inspection #bay-id{display:flex;flex-direction:column;position:absolute;left:4%;top:5%;font:italic 1000 3vw/.95 Arial;color:white}
+#bay-id small{font:700 1.1vw monospace;letter-spacing:.1em;color:#95d5f7}
+#bay-id strong{font-size:min(7.8vw,13vh);letter-spacing:-.08em;margin:1.6vh 0 .5vh}
+#bay-id b{color:#ff5539;letter-spacing:-.04em}
+#bay-id em{font:700 1.15vw system-ui;margin-top:1vh;text-transform:uppercase}
+#orders.inspection .ops-body{display:block;padding:0;overflow:visible}
+.inspection :is(#ops-meta,#ops-title,#chart,#ops-route,#ops-fit,#ops-bonus){display:none}
+.inspection #bars{position:absolute;left:4%;top:35%;width:25%;grid-template-columns:1fr;gap:1.25vh;font-size:clamp(11px,1.3vw,24px)}
+.inspection #bars label{display:grid;grid-template-columns:30% 1fr 15%;text-align:right}
+.inspection #bars label span{order:0}
+.inspection #bars meter{width:100%;height:2.5vh}
+.inspection #ops-spec{position:absolute;left:4%;width:26%;top:61%;font:600 1.1vw/1.4 monospace;color:#b8d5ef}
+.inspection #ops-points{position:absolute;right:4%;top:4%;width:32%;text-align:right;font:700 1.1vw/1.4 monospace;color:#ffcf73}
+.inspection #ops-mods{position:absolute;left:4%;bottom:14%;width:43%;margin:0}
+.inspection #ops-fleet{position:absolute;right:4%;bottom:14%;width:47%;margin:0}
+#orders.inspection #ops-fleet button,#orders.inspection #ops-mods button{background:#081726bd;color:white;border:0;border-bottom:3px solid #7894a7;font-size:1vw;line-height:1.4;height:10vh}
+#orders.inspection #ops-mods button{border-color:#ffae47;color:#ffd08a;font-size:1.15vw}
+#orders.inspection #ops-fleet button[aria-pressed=true]{background:#db3826;border-color:white}
+.inspection #ops-fleet b{display:block;font:italic 900 1.7vw/1 Arial}
+.inspection .ops-actions{position:absolute;bottom:0;width:100%;height:12%;align-items:center;justify-content:end;background:#02102099;padding:0 4%}
+.inspection .ops-actions::before{content:'↔   DRAG TO ROTATE';margin-right:auto;color:#a7c4da;font:700 1.2vw monospace}
+#orders.inspection #ops-go{flex:none}
+@media(max-height:520px){
+ #menu-overlay .quick-actions button:not(#menu-btn-launch){padding:5px;font-size:10px}
+ #menu-overlay .menu-controls-row{gap:3px}
+ #menu-overlay .seg-btn{padding:6px}
+ .inspection #bars{gap:.55vh;top:35%;font-size:1.15vw}
+ .inspection #ops-spec{top:56%}
+ #orders.inspection #ops-fleet button,#orders.inspection #ops-mods button{height:13vh;line-height:1.1;padding:2px}
+ #orders.inspection .ops-actions button{padding:6px 14px;font-size:12px}
+}
+
+#ops-mods strong,.inspection #ops-fleet button span,.inspection #ops-mods button span{display:none}
+#ops-mods i{font-style:normal;color:#ffbd61}
+.inspection #ops-mods strong{display:block;font:italic 900 1.55vw Arial}
+.inspection #ops-mods i{font-size:1.65vw}
+#orders.inspection #ops-mods::before{content:'UPGRADES';position:absolute;bottom:110%;font:900 1.3vw Arial;color:#ffbe61;letter-spacing:.12em}
+#orders.inspection #ops-mods{position:absolute}
+#orders.inspection #ops-fleet::before{content:'SELECT AIRCRAFT';position:absolute;bottom:110%;right:0;font:900 1.3vw Arial;letter-spacing:.12em}
+@media(max-height:520px){.inspection #ops-spec{font-size:1vw;top:55%}#ops-mods i{display:none}.inspection #ops-mods i{display:inline}#orders .ops-actions button{padding:7px 9px}}

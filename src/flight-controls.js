@@ -322,6 +322,7 @@ export class FlightControls {
   }
 
   handleKeyDown(e) {
+    if (document.querySelector('dialog[open]')) return;
     const code = e.code;
     if (code === 'Escape') {
       e.preventDefault();

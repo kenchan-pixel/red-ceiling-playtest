@@ -161,7 +161,7 @@ export class MissionController {
     // Shared immutable geometries & materials — zero per-shot GPU leaks!
     this.smokeTex = this.createSoftSmokeTexture();
     this.sharedAssets = {
-      ringArcGeo: new THREE.TorusGeometry(46, 0.72, 8, 16, Math.PI * 0.36),
+      ringArcGeo: new THREE.TorusGeometry(46, 1.85, 8, 32, Math.PI * 0.36),
       ringTickGeo: new THREE.BoxGeometry(1.1, 6.0, 1.1),
       chevronGeo: new THREE.ConeGeometry(3.8, 7.6, 4),
       bulletGeo: new THREE.CylinderGeometry(0.18, 0.18, 12, 5),
@@ -509,7 +509,7 @@ export class MissionController {
       const mat = new THREE.MeshBasicMaterial({
         color: idx === 0 ? '#5effc8' : '#ffb84d',
         transparent: true,
-        opacity: idx === 0 ? 0.56 : 0.28,
+        opacity: idx === 0 ? 0.98 : 0.34, toneMapped:false,
       });
       const mesh = new THREE.Group();
       for (let a = 0; a < 4; a++) {
@@ -1217,7 +1217,7 @@ export class MissionController {
 
             if (this.nextRingIndex < this.rings.length) {
               this.rings[this.nextRingIndex].mat.color.set('#5effc8');
-              this.rings[this.nextRingIndex].mat.opacity = 0.56;
+              this.rings[this.nextRingIndex].mat.opacity = 0.98;
             } else {
               this.phaseIndex += 1;
               const nextPhase = this.getCurrentPhase();

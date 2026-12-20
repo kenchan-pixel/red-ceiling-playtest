@@ -1,3 +1,4 @@
+import { Hangar } from './hangar.js';
 import { ORDERS } from './missions-data.js';
 // Fixed 60Hz game loop, state machine, ACES Filmic sRGB WebGL renderer,
 // hull destruction handling, mission success separation, modal pause, and smooth camera handoff.
@@ -678,6 +679,11 @@ export class FlightGameLoop {
   }
 
   renderFrame() {
+    if (this.inspecting && this.state==='MENU') {
+      this.bay ??= new Hangar();
+      this.bay.draw(this);
+      return;
+    }
     this.deckLight.visible = this.state === 'MENU';
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, this.hud.width, this.hud.height);

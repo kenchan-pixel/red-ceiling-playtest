@@ -78,7 +78,7 @@
             <button class="seg-btn" type="button" data-aircraft="sx-09" title="SX-09 Ptarmigan — Stealth Agility Demonstrator">SX-09</button>
           </div>
           <div class="quick-actions">
-            <button id="menu-btn-settings" class="btn-ghost" type="button">SETTINGS</button>
+            <button class="btn-ghost" id="bay-open">HANGAR</button><button id="menu-btn-settings" class="btn-ghost" type="button">SETTINGS</button>
             <button id="menu-btn-launch" class="btn-primary" type="button">MISSION BRIEF</button>
           </div>
         </div>
@@ -216,7 +216,7 @@
 
     <!-- Non-Obstructing Debrief / Black-Box Overlay (preserves live 3D aircraft/carrier/crash view) -->
     <dialog id="orders">
-      <div class="ops-body">
+      <div id="bay-id"></div><div class="ops-body">
         <small id="ops-meta"></small><h2 id="ops-title"></h2>
         <canvas id="chart" width="700" height="180"></canvas><ol id="ops-route"></ol>
         <p id="ops-bonus"></p>
@@ -224,7 +224,7 @@
         <div id="ops-fleet"></div>
         <div id="bars"></div><p id="ops-spec"></p><div id="ops-points"></div><div id="ops-mods"></div>
       </div>
-      <div class="ops-actions"><button class="btn-ghost" id="ops-back">BACK</button><button class="btn-primary" id="ops-go">FLY SORTIE</button></div>
+      <div class="ops-actions"><button class="btn-ghost" id="ops-back">BACK</button><button class="btn-ghost" id="bay-switch">HANGAR</button><button class="btn-primary" id="ops-go">FLY SORTIE</button></div>
     </dialog>
     <section id="debrief-overlay" class="debrief-overlay hidden" aria-live="polite">
       <div class="debrief-card">
