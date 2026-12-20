@@ -1,0 +1,444 @@
+// RED CEILING application shell: wires DOM overlays, sortie cards, modal pause on Settings,
+// missionSuccess vs early-RTB debrief gating, checklist & touch visibility.
+
+import { FlightGameLoop } from './game-loop.js';
+import { CAMPAIGN_SORTIES } from './missions-data.js';
+
+export const APP_VERSION = 'v1.0';
+const GRADES_KEY = 'red_ceiling_grades_v1';
+const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
+const SORTIE_NEXT_MAP = {
+  'sortie-01': 'sortie-02',
+  'sortie-02': 'sortie-03',
+  'sortie-03': 'sortie-04',
+  'sortie-04': 'free-flight',
+};
+
+export class RedCeilingApp {
+  constructor() {
+    this.glCanvas = document.getElementById('gl-canvas');
+    this.hudCanvas = document.getElementById('hud-canvas');
+    this.selectedSortieId = 'sortie-01';
+    this.radioTimeout = null;
+    this.settingsOpen = false;
+
+    const appVer = document.getElementById('app-version');
+    if (appVer) appVer.textContent = APP_VERSION;
+    const setVer = document.getElementById('settings-version');
+    if (setVer) setVer.textContent = APP_VERSION;
+
+    this.game = new FlightGameLoop(this.glCanvas, this.hudCanvas, {
+      onStateChange: (state, sim) => this.handleStateChange(state, sim),
+      onRadio: (callsign, text) => this.showRadio(callsign, text),
+      onCameraChange: (mode) => this.updateCameraChip(mode),
+      onSettingsApplied: (settings) => this.syncSettingsUI(settings),
+      onChecklistTick: (sim) => this.updateChecklistProgress(sim),
+      onToggleSettings: () => this.toggleSettings(),
+      onResize: () => this.handleResize(),
+      onTouchStatusTick: (sim) => this.syncTouchButtons(sim),
+    });
+
+    globalThis.__RED_CEILING__ = this;
+
+    this.renderSortieCards();
+    this.bindUI();
+    this.handleResize();
+    this.updateTouchVisibility();
+
+    const params = new URLSearchParams(window.location.search);
+    const shot = params.get('shot');
+    if (shot && ['1', '2', '3', '4'].includes(shot)) {
+      this.game.stageScreenshot(shot);
+    }
+
+    this.game.start();
+  }
+
+  renderSortieCards() {
+    const grid = document.getElementById('sortie-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+
+    for (const s of CAMPAIGN_SORTIES) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `sortie-card${s.locked ? ' locked' : ''}${s.id === this.selectedSortieId ? ' selected' : ''}`;
+      card.disabled = Boolean(s.locked);
+
+      const bestGrade = this.loadBestGrades()[s.id];
+      const gradeClass = bestGrade === 'A' ? 'grade-a' : (bestGrade === 'B' || bestGrade === 'C') ? 'grade-b' : '';
+      const gradeHtml = bestGrade ? `<span class="grade-badge ${gradeClass}">BEST ${bestGrade}</span>` : '';
+      const status = s.locked ? `LOCKED (${s.unlockVersion})` : s.startMode === 'AIRBORNE' ? 'AIRBORNE START' : 'CARRIER LAUNCH';
+      card.innerHTML = `
+        <div class="sortie-card-top"><span>${s.act} // ${s.code}</span><span>${status}</span></div>
+        <div class="sortie-card-title">${s.title}</div>
+        <div class="sortie-card-desc">${s.description}</div>
+        <div class="sortie-card-meta"><span>${s.subtitle}</span>${gradeHtml}</div>
+      `;
+      if (!s.locked) {
+        card.addEventListener('click', () => {
+          this.selectedSortieId = s.id;
+          this.renderSortieCards();
+        });
+      }
+      grid.appendChild(card);
+    }
+  }
+
+  bindUI() {
+    document.getElementById('menu-btn-launch')?.addEventListener('click', () => {
+      this.game.audio.unlock();
+      this.closeSettings();
+      this.game.loadSortie(this.selectedSortieId, true);
+    });
+    document.getElementById('menu-btn-settings')?.addEventListener('click', () => this.openSettings());
+    document.getElementById('menu-mode-easy')?.addEventListener('click', () => this.setFlightMode('EASY'));
+    document.getElementById('menu-mode-pro')?.addEventListener('click', () => this.setFlightMode('PRO'));
+
+    document.getElementById('btn-mode-toggle')?.addEventListener('click', () => this.game.toggleFlightMode());
+    document.getElementById('btn-cam-toggle')?.addEventListener('click', () => this.game.toggleCamera());
+    document.getElementById('btn-pause')?.addEventListener('click', () => this.game.togglePause());
+    document.getElementById('btn-settings')?.addEventListener('click', () => this.openSettings());
+
+    document.getElementById('btn-catapult-launch')?.addEventListener('click', () => this.game.triggerCatapultFromUI());
+
+    document.getElementById('btn-resume')?.addEventListener('click', () => this.game.togglePause());
+    document.getElementById('btn-restart-paused')?.addEventListener('click', () => {
+      this.closeSettings();
+      this.game.loadSortie(this.game.currentSortie.id, true);
+    });
+    document.getElementById('btn-pause-settings')?.addEventListener('click', () => this.openSettings());
+    document.getElementById('btn-pause-menu')?.addEventListener('click', () => {
+      this.closeSettings();
+      this.game.loadSortie(this.game.currentSortie.id, false);
+    });
+
+    document.getElementById('btn-debrief-retry')?.addEventListener('click', () => {
+      this.game.loadSortie(this.game.currentSortie.id, true);
+    });
+    document.getElementById('btn-debrief-menu')?.addEventListener('click', () => {
+      this.game.loadSortie(this.game.currentSortie.id, false);
+    });
+    document.getElementById('btn-debrief-next')?.addEventListener('click', () => {
+      const next = SORTIE_NEXT_MAP[this.game.currentSortie.id] ?? 'free-flight';
+      this.selectedSortieId = next;
+      this.game.loadSortie(next, true);
+    });
+
+    document.getElementById('btn-settings-close')?.addEventListener('click', () => this.closeSettings());
+    document.getElementById('btn-settings-reset')?.addEventListener('click', () => {
+      const s = this.game.controls.resetSettings();
+      this.game.applySettings();
+      this.syncSettingsUI(s);
+    });
+    document.getElementById('btn-settings-apply')?.addEventListener('click', () => {
+      this.readAndSaveSettingsUI();
+      this.closeSettings();
+    });
+
+    const liveIds = [
+      'set-pitch-sens', 'set-roll-sens', 'set-yaw-sens', 'set-deadzone', 'set-fov', 'set-volume',
+    ];
+    for (const id of liveIds) {
+      document.getElementById(id)?.addEventListener('input', () => this.readAndSaveSettingsUI());
+    }
+    const toggleIds = [
+      'set-flight-mode', 'set-touch-mode', 'set-invert-y', 'set-mouse-assist',
+      'set-auto-lock', 'set-rear-mirror', 'set-takeoff-guide', 'set-landing-guide',
+    ];
+    for (const id of toggleIds) {
+      document.getElementById(id)?.addEventListener('change', () => this.readAndSaveSettingsUI());
+    }
+  }
+
+  setFlightMode(mode) {
+    this.game.controls.updateSettings({ flightMode: mode });
+    this.game.applySettings();
+  }
+
+  toggleSettings() {
+    if (this.settingsOpen) this.closeSettings();
+    else this.openSettings();
+  }
+
+  openSettings() {
+    if (this.settingsOpen) return;
+    this.settingsOpen = true;
+    this.syncSettingsUI(this.game.controls.settings);
+    document.getElementById('settings-overlay')?.classList.remove('hidden');
+    this.game.setModalPaused(true);
+  }
+
+  closeSettings() {
+    if (!this.settingsOpen) return;
+    this.settingsOpen = false;
+    document.getElementById('settings-overlay')?.classList.add('hidden');
+    this.game.setModalPaused(false);
+  }
+
+  readAndSaveSettingsUI() {
+    const val = (id) => document.getElementById(id);
+    const updated = {
+      flightMode: val('set-flight-mode')?.value ?? 'EASY',
+      touchMode: val('set-touch-mode')?.value ?? 'auto',
+      pitchSensitivity: Number(val('set-pitch-sens')?.value ?? 1.0),
+      rollSensitivity: Number(val('set-roll-sens')?.value ?? 1.0),
+      yawSensitivity: Number(val('set-yaw-sens')?.value ?? 1.0),
+      deadzone: Number(val('set-deadzone')?.value ?? 0.08),
+      fov: Number(val('set-fov')?.value ?? 68),
+      volume: Number(val('set-volume')?.value ?? 65) / 100,
+      invertY: Boolean(val('set-invert-y')?.checked),
+      mouseAssist: Boolean(val('set-mouse-assist')?.checked),
+      autoLock: Boolean(val('set-auto-lock')?.checked),
+      rearMirror: Boolean(val('set-rear-mirror')?.checked),
+      takeoffGuide: Boolean(val('set-takeoff-guide')?.checked),
+      landingGuide: Boolean(val('set-landing-guide')?.checked),
+    };
+    this.game.controls.updateSettings(updated);
+    this.game.applySettings();
+    this.updateChecklistVisibility(this.game.state, this.game);
+    this.updateTouchVisibility();
+  }
+
+  syncSettingsUI(s) {
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(v);
+    };
+    const setText = (id, t) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = t;
+    };
+
+    setVal('set-flight-mode', s.flightMode);
+    setVal('set-touch-mode', s.touchMode);
+    setVal('set-pitch-sens', s.pitchSensitivity);
+    setVal('set-roll-sens', s.rollSensitivity);
+    setVal('set-yaw-sens', s.yawSensitivity);
+    setVal('set-deadzone', s.deadzone);
+    setVal('set-fov', s.fov);
+    setVal('set-volume', Math.round(s.volume * 100));
+    const inv = document.getElementById('set-invert-y');
+    if (inv) inv.checked = Boolean(s.invertY);
+    const ma = document.getElementById('set-mouse-assist');
+    if (ma) ma.checked = Boolean(s.mouseAssist);
+    const al = document.getElementById('set-auto-lock');
+    if (al) al.checked = Boolean(s.autoLock);
+    const rm = document.getElementById('set-rear-mirror');
+    if (rm) rm.checked = Boolean(s.rearMirror);
+    const tg = document.getElementById('set-takeoff-guide');
+    if (tg) tg.checked = Boolean(s.takeoffGuide);
+    const lg = document.getElementById('set-landing-guide');
+    if (lg) lg.checked = Boolean(s.landingGuide);
+
+    setText('val-pitch-sens', s.pitchSensitivity.toFixed(2));
+    setText('val-roll-sens', s.rollSensitivity.toFixed(2));
+    setText('val-yaw-sens', s.yawSensitivity.toFixed(2));
+    setText('val-deadzone', s.deadzone.toFixed(2));
+    setText('val-fov', `${s.fov}°`);
+    setText('val-volume', `${Math.round(s.volume * 100)}%`);
+
+    this.syncTopBarChips();
+    document.getElementById('menu-mode-easy')?.classList.toggle('active', s.flightMode === 'EASY');
+    const proSeg = document.getElementById('menu-mode-pro');
+    if (proSeg) {
+      proSeg.classList.toggle('active', s.flightMode === 'PRO');
+      proSeg.classList.toggle('pro', s.flightMode === 'PRO');
+    }
+    this.updateTouchVisibility();
+  }
+
+  isCompactTopBar() {
+    return (window.innerWidth || 1200) <= 440;
+  }
+
+  handleResize() {
+    this.syncTopBarChips();
+  }
+
+  syncTopBarChips() {
+    if (!this.game) return;
+    const compact = this.isCompactTopBar();
+    const mode = this.game.controls.settings.flightMode;
+    const modeBtn = document.getElementById('btn-mode-toggle');
+    if (modeBtn) {
+      modeBtn.textContent = compact ? mode : `MODE: ${mode}`;
+      modeBtn.classList.toggle('pro-active', mode === 'PRO');
+    }
+    this.updateCameraChip(this.game.cameraRig.mode);
+    const pauseBtn = document.getElementById('btn-pause');
+    if (pauseBtn) pauseBtn.textContent = compact ? 'II' : 'PAUSE';
+  }
+
+  updateTouchVisibility() {
+    const touchEl = document.getElementById('touch-controls');
+    if (!this.game) return;
+    const touchEnabled = this.game.controls.shouldShowTouchUI();
+    document.body.classList.toggle('touch-ui', touchEnabled);
+    if (touchEl) touchEl.classList.toggle('hidden', !this.game.isTouchVisible());
+    document.getElementById('tbtn-lock')?.classList.toggle('hidden', Boolean(this.game.controls.settings.autoLock));
+  }
+
+  updateCameraChip(mode) {
+    const btn = document.getElementById('btn-cam-toggle');
+    if (!btn) return;
+    if (this.isCompactTopBar()) {
+      btn.textContent = mode === 'cockpit' ? 'CKPT' : mode === 'padlock' ? 'LOCK' : 'CHASE';
+    } else {
+      btn.textContent = `CAM: ${mode.toUpperCase()}`;
+    }
+  }
+
+  syncTouchButtons(sim) {
+    const p = sim.physics;
+    document.getElementById('tbtn-gear')?.classList.toggle('active', p.gearDown);
+    document.getElementById('tbtn-flap')?.classList.toggle('active', p.flapsDown);
+    document.getElementById('tbtn-brk')?.classList.toggle('active', Boolean(p.airbrake || sim.controls.touch.brkHold));
+    document.getElementById('tbtn-ab')?.classList.toggle('active', Boolean(p.afterburner || sim.controls.afterburner));
+  }
+
+  updateChecklistProgress(sim) {
+    const p = sim.physics;
+    const pwr = sim.controls.getEffectivePower();
+    document.getElementById('chk-gear')?.classList.toggle('done', p.gearDown && p.flapsDown);
+    document.getElementById('chk-thr')?.classList.toggle('done', pwr.rawThrottle >= 0.85 || pwr.afterburner);
+  }
+
+  updateChecklistVisibility(state, sim) {
+    const chk = document.getElementById('deck-checklist');
+    const chkFull = document.getElementById('deck-checklist-full');
+    const chkStrip = document.getElementById('deck-checklist-strip');
+    if (!chk || !chkFull || !chkStrip) return;
+    const enabled = Boolean(sim?.controls?.settings?.takeoffGuide);
+    chk.classList.toggle('rolling', state === 'CATAPULT_ROLL');
+    if (enabled && state === 'DECK_READY') {
+      chk.classList.remove('hidden');
+      chkFull.classList.remove('hidden');
+      chkStrip.classList.add('hidden');
+    } else if (enabled && state === 'CATAPULT_ROLL') {
+      chk.classList.remove('hidden');
+      chkFull.classList.add('hidden');
+      chkStrip.classList.remove('hidden');
+    } else {
+      chk.classList.add('hidden');
+      chkFull.classList.add('hidden');
+      chkStrip.classList.add('hidden');
+    }
+  }
+
+  handleStateChange(state, sim) {
+    const sortieLabel = document.getElementById('hud-sortie-label');
+    if (sortieLabel) sortieLabel.textContent = `${sim.currentSortie.code} // ${sim.currentSortie.title}`;
+
+    document.getElementById('menu-overlay')?.classList.toggle('hidden', state !== 'MENU');
+    document.getElementById('pause-overlay')?.classList.toggle('hidden', state !== 'PAUSED');
+    document.getElementById('debrief-overlay')?.classList.toggle('hidden', state !== 'LANDED' && state !== 'CRASHED');
+
+    this.updateChecklistVisibility(state, sim);
+
+    if (state === 'LANDED' || state === 'CRASHED') {
+      document.getElementById('radio-banner')?.classList.add('hidden');
+      this.renderDebrief(sim.lastOutcome);
+    }
+
+    this.updateCameraChip(sim.cameraRig.mode);
+    this.updateTouchVisibility();
+  }
+
+  loadBestGrades() {
+    try {
+      const raw = globalThis.localStorage?.getItem(GRADES_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  saveBestGrade(sortieId, grade) {
+    if (!GRADE_RANK[grade]) return;
+    const grades = this.loadBestGrades();
+    const curRank = GRADE_RANK[grades[sortieId]] ?? 0;
+    if (GRADE_RANK[grade] > curRank) {
+      grades[sortieId] = grade;
+      try {
+        globalThis.localStorage?.setItem(GRADES_KEY, JSON.stringify(grades));
+      } catch {
+        // Ignore storage errors in sandboxed contexts.
+      }
+      this.renderSortieCards();
+    }
+  }
+
+  renderDebrief(report) {
+    if (!report) return;
+    const card = document.querySelector('.debrief-card');
+    const isCrash = report.outcome === 'CRASHED';
+    const isMissionSuccess = Boolean(report.missionSuccess && !isCrash);
+    if (isMissionSuccess && report.grade && !this.game.isStagedShot) {
+      this.saveBestGrade(this.game.currentSortie.id, report.grade);
+    }
+    card?.classList.toggle('crashed', isCrash || !isMissionSuccess);
+
+    const heroWire = document.getElementById('debrief-hero-wire');
+    if (heroWire) {
+      heroWire.textContent = isCrash
+        ? 'CRASHED'
+        : !isMissionSuccess
+          ? (report.wire === null ? 'NO WIRE' : 'ABORTED')
+          : report.wire
+            ? `${report.wire}-WIRE`
+            : 'SAFE LAND';
+    }
+    const heroGrade = document.getElementById('debrief-hero-grade');
+    if (heroGrade) heroGrade.textContent = report.grade ?? '-';
+
+    const kicker = document.getElementById('debrief-kicker');
+    if (kicker) {
+      kicker.textContent = isCrash
+        ? 'BLACK-BOX CRASH ANALYSIS'
+        : isMissionSuccess
+          ? `${report.surface} RECOVERY TELEMETRY`
+          : `${report.surface} — EARLY RETURN`;
+    }
+    const title = document.getElementById('debrief-title');
+    if (title) title.textContent = report.title;
+    const detail = document.getElementById('debrief-detail');
+    if (detail) detail.textContent = report.detail;
+
+    const stats = document.getElementById('debrief-stats');
+    if (stats) {
+      const cells = [
+        ['IAS SPEED', `${report.iasKts} KTS`],
+        ['SINK RATE', `${report.sinkRateMs} m/s`],
+        ['BANK ANGLE', `${Math.abs(report.rollDeg)}°`],
+        ['GEAR STATE', report.gearDown ? 'DOWN (3G)' : 'RETRACTED'],
+        ['FUEL / HULL', `${report.fuelPct}% / ${report.hullPct}%`],
+        ['GATES / KILLS', `${report.ringsCleared} / ${report.kills}`],
+        ['GRADE', report.grade ?? '-'],
+        ['TIME', `${report.timeSec}s`],
+      ];
+      stats.innerHTML = cells
+        .map(([k, v]) => `<div class="stat-box"><div class="stat-label">${k}</div><div class="stat-value">${v}</div></div>`)
+        .join('');
+    }
+
+    // Only unlock NEXT SORTIE when the sortie's mission objectives were actually completed!
+    document.getElementById('btn-debrief-next')?.classList.toggle('hidden', !isMissionSuccess);
+  }
+
+  showRadio(callsign, text) {
+    const banner = document.getElementById('radio-banner');
+    const cs = document.getElementById('radio-callsign');
+    const txt = document.getElementById('radio-text');
+    if (!banner || !cs || !txt) return;
+    if (this.game.state === 'LANDED' || this.game.state === 'CRASHED') return;
+
+    cs.textContent = callsign;
+    txt.textContent = text;
+    banner.classList.remove('hidden');
+    clearTimeout(this.radioTimeout);
+    this.radioTimeout = setTimeout(() => banner.classList.add('hidden'), 6500);
+  }
+}
+
+new RedCeilingApp();
