@@ -260,6 +260,7 @@ export class MissionController {
   loadSortie(sortie) {
     this.clearAll();
     this.sortie = sortie;
+    this.wave = 1;
     this.phaseIndex = 0;
     this.bonusLost = false;
     this.interceptTime = null;
@@ -566,7 +567,9 @@ export class MissionController {
 
   spawnEnemies(defs) {
     for (const def of defs) {
-      const visual = createEnemyAircraftMesh(def.callsign, def.personality ?? 'PATROL');
+      const inbound = this.sortie.id === 'sortie-09' && def.callsign.startsWith('SPEAR') && def.personality !== 'ACE';
+      const visual = inbound ? { root:this.buildMissileMesh(false) } : createEnemyAircraftMesh(def.callsign, def.personality ?? 'PATROL');
+      if (inbound) visual.root.scale.setScalar(2);
       visual.root.position.set(def.x, def.y, def.z);
       const hdgRad = THREE.MathUtils.degToRad(-(def.headingDeg ?? 180));
       visual.root.rotation.set(0, hdgRad, 0);
@@ -575,6 +578,7 @@ export class MissionController {
       const fwd = new THREE.Vector3(0, 0, -1).applyEuler(visual.root.rotation).normalize();
       const speedMs = (def.speedKts ?? 290) * KTS_TO_MS;
       this.enemies.push({
+        inbound,
         callsign: def.callsign,
         personality: def.personality ?? 'PATROL',
         isGround: false,
@@ -1235,6 +1239,7 @@ export class MissionController {
     this.hasPrevPlayerPos = true;
 
     this.updateEnemies(dt, sim);
+    if (sim.state === "CRASHED") return;
     this.updateStrikeTargets(dt, sim);
 
     if (phase && phase.type === 'RECON_HOLD') {
@@ -1348,10 +1353,30 @@ export class MissionController {
     }
 
     if (phase && phase.type === 'AIR_INTERCEPT' && this.enemies.every((e) => !e.alive)) {
+      if (this.sortie.id === 'endless') {
+        const kills = this.kills;
+        this.clearAll();
+        this.kills = kills;
+        this.wave++;
+        const n = Math.min(5,1+Math.floor(this.wave/2));
+        const p = sim.physics.position;
+        const north = p.z > -4900;
+        this.spawnEnemies(Array.from({length:n},(_,i)=>({
+          callsign:'WOLF-'+this.wave+'-'+(i+1),personality:i<this.wave/3?'ACE':'AGGRESSIVE',
+          x:p.x+(i-(n-1)/2)*440, y:Math.max(660,p.y+80*i), z:p.z+(north?-1:1)*(3000+i*220),
+          headingDeg:north?180:0,speedKts:Math.min(460,300+this.wave*12)
+        })));
+        const sys = sim.systems;
+        sys.fuelPct=Math.min(100,sys.fuelPct+22);
+        for(const key of ['ammoGun','ammoMissile','ammoFlare']) sys[key]=sim.spec[key];
+        sim.pushRadio('SUPPLY','Wave '+this.wave+' · Weapons replenished · Fuel +22%');
+        return;
+      }
       this.phaseIndex += 1;
       const next = this.getCurrentPhase();
+      if (this.sortie.id === 'sortie-12') sim.breakStorm();
       if (next && next.type === 'AIR_INTERCEPT') {
-        sim.pushRadio('AWACS HALCYON', 'Splash confirmed! Second hostile flight incoming — stay sharp.');
+        sim.pushRadio('AWACS HALCYON', 'Second wave inbound. Check your radar and turn to intercept.');
       } else if (next && next.type === 'RUNWAY_RECOVERY') {
         sim.pushRadio('BOREALIS TOWER', next.requiredSite === 'carrier'
           ? 'Airspace clear! Return to CV-14 Borealis. Gear and hook down — catch a wire.'
@@ -1368,7 +1393,7 @@ export class MissionController {
       } else if (next?.requiredSite === 'carrier') {
         sim.pushRadio('AWACS HALCYON', 'All strike targets neutralized! Return south to CV-14 Borealis for carrier arrestment.');
       } else {
-        sim.pushRadio('AWACS HALCYON', 'All fortified targets neutralized! Egress north to Boreal Airbase or return to CV-14.');
+        sim.pushRadio('AWACS HALCYON', next?.type==='STRIKE_TARGET' ? 'Radar line down. Both reactor cores exposed.' : 'All fortified targets neutralized! Egress north to Boreal Airbase or return to CV-14.');
       }
       this.startCurrentPhase();
     }
@@ -1422,11 +1447,21 @@ export class MissionController {
         }
       }
 
+      const bomber = this.sortie.id==='sortie-09' && enemy.personality==='PATROL';
+      if (enemy.inbound || bomber) {
+        targetPos = new THREE.Vector3(0,100,700);
+        if (Math.hypot(pos.x,pos.z-700)<160) { sim.triggerAirframeDestroyed(true); return; }
+      }
       const toTarget = this._tmpV1.copy(targetPos).sub(pos);
+      if (this.sortie.id==='sortie-11' && toTarget.length()>1250) {
+        const side = enemy.callsign.endsWith('1') ? -1 : enemy.callsign.endsWith('2') ? 1 : 0;
+        toTarget.x += side*760;
+        toTarget.y += side ? -160 : 430;
+      }
       const dist = Math.max(1, toTarget.length());
       const desired = toTarget.normalize();
 
-      if (enemy.personality === 'PATROL' && dist < 520) {
+      if (!bomber && enemy.personality === 'PATROL' && dist < 520) {
         desired.set(-fwd.z, 0.08, fwd.x).normalize();
       } else if (enemy.personality === 'ACE' && dist < 380) {
         desired.set(fwd.z, 0.25, -fwd.x).normalize();
@@ -1465,6 +1500,7 @@ export class MissionController {
         this.spawnSmokePuff(pos, '#ebf3fa', 2.2, 2.6);
       }
 
+      if (enemy.inbound || bomber) continue;
       enemy.fireCooldown -= dt;
       enemy.missileCooldown -= dt;
       const aimDot = blended.dot(targetPos.clone().sub(pos).normalize());
@@ -1704,7 +1740,7 @@ export class MissionController {
     enemy.alive = false;
     enemy.mesh.root.visible = false;
     this.kills += 1;
-    if (this.sortie.id === 'sortie-02' && this.kills === 5) this.interceptTime = sim.elapsedSec;
+    if (['sortie-02','sortie-09'].includes(this.sortie.id) && this.kills === 5) this.interceptTime = sim.elapsedSec;
     this.spawnExplosion(enemy.mesh.root.position, 2.1);
     sim.audio.playExplosion();
     sim.pushRadio('SKUA-1', `Splash one! ${enemy.callsign} destroyed.`);

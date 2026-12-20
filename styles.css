@@ -1444,3 +1444,74 @@ body.touch-ui .touch-legend {
  .debrief-card .stat-box{padding:3px}
  .debrief-card #score-lines{line-height:1.3;margin:3px 0}
 }
+
+/* Flight deck */
+#rotate,.hangar #top-bar,.hangar #hud-canvas,.hangar #radio-banner{display:none}
+.rotate #rotate,.rotate #orders[open]::after{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;z-index:999;background:#06121d;color:#fff;font:bold 20px monospace;letter-spacing:3px}
+.rotate #orders[open]::after{content:"↻  ROTATE TO FLY"}
+#rotate strong{font-size:80px;color:#ff5846}
+#rotate small{color:#94b2c5;font-size:12px}
+#menu-overlay{padding:0;background:linear-gradient(90deg,#05121ff7 0%,#05121fde 24%,transparent 54%),linear-gradient(0deg,#030c17ed,transparent 35%,transparent 71%,#05121f96);backdrop-filter:none}
+#menu-overlay .menu-panel{display:block;position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;background:none;border:none;box-shadow:none;padding:0;overflow:hidden;backdrop-filter:none}
+#menu-overlay .menu-header{position:absolute;inset:4% 4% auto;margin:0;padding:0;background:none;border:none;overflow:visible}
+#menu-overlay .menu-header::before,#menu-overlay .menu-header::after,#menu-overlay .controls-legend,#menu-overlay #touch-legend,#menu-overlay .menu-subtitle,#menu-overlay .sortie-card-top span+span,#menu-overlay .label-muted{display:none!important}
+#menu-overlay .menu-title{font:italic 1000 clamp(26px,5vw,85px)/1 Arial,sans-serif;letter-spacing:-.07em;color:white;text-shadow:0 3px 16px #04132966}
+#menu-overlay .menu-title span{color:#ff503e}
+#menu-overlay .menu-kicker-row{margin:0;font:11px monospace;letter-spacing:.12em;color:white}
+#menu-overlay .aircraft-badge{display:flex;background:none;border:0;align-items:end;text-shadow:0 2px 8px black}
+#menu-overlay .badge-code{font-size:clamp(20px,3vw,46px);color:white}
+#menu-overlay .badge-spec{display:none}
+#menu-overlay #sortie-grid{display:flex;flex-direction:column;position:absolute;left:4%;width:31%;top:24%;bottom:21%;gap:0;overflow-y:auto;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#88adbd55 transparent;mask-image:linear-gradient(#000 95%,transparent);padding-bottom:3vh}
+#menu-overlay .sortie-card{flex:none;display:flex;align-items:center;gap:12px;background:none;box-shadow:none;border:none;border-radius:0;padding:0 9px;min-height:clamp(33px,5.5vh,64px);color:#c2d9e8;border-bottom:1px solid #caecff21;text-align:left}
+#menu-overlay .sortie-card.selected,#menu-overlay .sortie-card:hover{background:linear-gradient(90deg,#fe4733,#d82b1abc 78%,transparent);color:#fff;transform:none}
+#menu-overlay .sortie-card-title{margin:0;color:inherit;font:800 clamp(11px,1.27vw,21px)/1 Arial}
+#menu-overlay .sortie-card-top{font:12px monospace;color:inherit;display:block}
+#menu-overlay .grade-badge{position:static;margin-left:auto;font-size:10px}
+#progress{position:absolute;left:4%;top:21%;width:30%;display:flex;gap:4px}
+#progress i{background:#ffffff50;height:4px;flex:1;transform:skewX(-25deg)}
+#progress .done{background:#63ffe0}#progress .here{background:#ff5940}
+#menu-overlay .flight-brief{position:absolute;right:4%;bottom:16%;width:49%;background:none;border:none;padding:0;display:block;text-align:right;text-shadow:1px 1px 5px #000}
+#menu-overlay #brief-name{font:italic 900 clamp(18px,2.6vw,48px)/1 Arial;color:white}
+#menu-overlay #brief-task{font:500 clamp(11px,1.16vw,18px)/1.4 system-ui;color:#e5f1ff;margin:5px 0}
+#menu-overlay .menu-controls-row{position:absolute;inset:auto 4% 3%;padding:1.3vh 0 0;margin:0;border-top:1px solid #b5dfeb70;display:flex;flex-wrap:nowrap;justify-content:space-between;align-items:center;background:none}
+#menu-overlay button:not(.sortie-card),#orders button{border-radius:0;box-shadow:none;letter-spacing:.02em;font-weight:800}
+#menu-overlay .quick-actions,#menu-overlay .mode-switch,#menu-overlay .aircraft-switch{display:flex;gap:3px;background:none;border:none;padding:0}
+#menu-overlay #menu-btn-launch,#orders #ops-go{background:#ff5038;color:white;border:none;clip-path:polygon(12px 0,100% 0,100% 100%,0 100%);padding:12px 24px;font:italic 900 clamp(13px,1.5vw,26px) Arial}
+#menu-overlay .flight-school{position:absolute;left:4%;bottom:15%;background:none;margin:0;padding:0;border:0;z-index:3}
+#menu-overlay .flight-school summary{font:700 12px monospace;color:#ffc66d}
+#menu-overlay .flight-school[open]{background:#061421fa;padding:16px;width:min(630px,88vw);max-height:65vh;overflow:auto;touch-action:pan-y}
+#menu-overlay #practice-final{padding:5px 9px;font:11px monospace;background:#07182788}
+#orders{width:min(1040px,96vw);border-radius:0;border:0;border-left:5px solid #ff5038;background:#091a29f7}
+#orders .ops-body{display:grid;grid-template-columns:43% 1fr;gap:7px 24px;grid-template-rows:auto auto auto auto auto auto;align-items:start}
+#ops-meta,#ops-title,#chart,#ops-route,#ops-bonus{grid-column:1}
+#ops-meta,#ops-fit{grid-row:1}#ops-title,#ops-fleet{grid-row:2}#chart,#bars{grid-row:3}#ops-route,#ops-spec{grid-row:4}#ops-bonus,#ops-points{grid-row:5}
+#bars,#ops-fit,#ops-fleet,#ops-spec,#ops-points,#ops-mods{grid-column:2}
+#chart{width:100%;height:auto}
+#bars{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;font:bold 12px monospace}
+#bars label{display:flex;align-items:center;gap:6px}
+#bars meter{min-width:10px;flex:1;width:40px;height:16px}
+#bars meter::-webkit-meter-bar{background:#375064;border:none;border-radius:0}
+#bars meter::-webkit-meter-optimum-value{background:#66ebd2}
+#grade-meter{background:linear-gradient(90deg,#176758 var(--score),#253948 var(--score));padding:4px;font:bold 12px monospace;color:white;text-align:center}
+@media(max-height:540px){
+ #menu-overlay .menu-kicker{display:none}#menu-overlay .menu-header{top:2%}
+ #menu-overlay .menu-kicker-row{position:absolute;left:34vw;top:5px}
+ #menu-overlay .flight-school summary{font-size:10px}
+ #menu-overlay .menu-controls-row{bottom:2%;padding-top:5px}
+ #menu-overlay #menu-btn-launch{padding:9px 13px}
+ #menu-overlay .sortie-card{gap:6px;padding:0 4px}
+ #menu-overlay .sortie-card-top{font-size:10px}
+ #orders .ops-body{gap:3px 12px;padding:7px 12px}
+ #ops-title{margin:0;font-size:18px}#ops-fleet,#ops-mods{margin:0}
+ #ops-fleet button,#ops-mods button{padding:4px 1px;line-height:1.2}
+ #ops-spec,#ops-bonus{margin:0;font-size:11px}
+ #bars{font-size:10px;gap:3px 6px}
+ #ops-route li,#ops-points{line-height:1.2}
+ #orders .ops-actions{padding:4px 12px}#orders #ops-go{padding:7px}
+}
+
+#bars label span{position:relative;display:flex;flex:1}
+#bars label span::after{content:'';position:absolute;top:2px;bottom:2px;left:var(--factory);width:2px;background:white}
+#menu-overlay .flight-school summary{font-size:0}
+#menu-overlay .flight-school summary::after{content:'▸  FLIGHT SCHOOL';font-size:12px}
+@media(max-height:540px){#menu-overlay .flight-brief{width:57%}#menu-overlay #brief-name{font-size:18px}#menu-overlay .sortie-card-top{font-size:0}#menu-overlay .sortie-card-top::before{content:attr(data-code);font-size:11px}}

@@ -196,6 +196,22 @@ export class HudOverlay {
           : app.altErrM < -6 ? 'LOW · RAISE NOSE'
           : 'ON GLIDE · HOLD 140–160 KT';
       }
+      if (sim.state === 'FLYING' && !sim.isStagedShot) {
+        const m=sim.mission;
+        if (sim.currentSortie.id==='endless') cue='WAVE '+m.wave+'  /  '+m.kills+' KILLS  ·  '+cue;
+        if (sim.currentSortie.id==='sortie-09' && phase.type==='AIR_INTERCEPT') {
+          const range=Math.min(...m.enemies.filter(e=>e.alive && (e.inbound || e.personality==='PATROL')).map(e=>e.mesh.root.position.distanceTo({x:0,y:100,z:700})));
+          if (Number.isFinite(range)) cue='CV-14 '+(range/1000).toFixed(1)+' KM  /  '+cue;
+        }
+        const units = phase.type==='AIR_INTERCEPT' ? m.enemies : phase.type==='STRIKE_TARGET' ? m.strikeTargets : [];
+        const count=units.length || sim.currentSortie.phases.length;
+        const done=units.length ? units.filter(e=>!e.alive).length : m.phaseIndex;
+        const stride=Math.min(28,160/count);
+        for(let i=0;i<count;i++) {
+          ctx.fillStyle=i<done?'#5fffd2':i===done?'#ffb653':'#31475c';
+          ctx.fillRect(cx+(i-count/2)*stride,topY+(layout.isShort?61:70),stride-3,3);
+        }
+      }
       ctx.font = `bold ${layout.isShort ? 11 : 13}px Consolas, monospace`;
       const width = Math.min(w * 0.72, ctx.measureText(cue).width + 20);
       const y = topY + (layout.isShort ? 54 : 63);

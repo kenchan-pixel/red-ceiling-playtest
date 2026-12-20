@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0a121a">
+  <title>RED CEILING — Tactical Naval Aviation</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="gl-canvas" aria-label="Red Ceiling 3D Flight View"></canvas>
+    <canvas id="hud-canvas" aria-label="Tactical Flight HUD"></canvas>
+
+    <!-- Compact Top Bar (always clean, non-blocking) -->
+    <header id="top-bar" class="top-bar">
+      <div class="top-left">
+        <span class="brand-tag">RED CEILING</span>
+        <span id="hud-sortie-label" class="sortie-chip">FREE FLIGHT</span>
+      </div>
+      <div class="top-right">
+        <button id="btn-mode-toggle" class="chip-btn" type="button" title="Toggle EASY / PRO flight physics">MODE: EASY</button>
+        <button id="btn-cam-toggle" class="chip-btn" type="button" title="Switch Chase / Cockpit View (C)">CAM: CHASE</button>
+        <button id="btn-pause" class="chip-btn" type="button" title="Pause (P)">PAUSE</button>
+        <button id="btn-settings" class="chip-btn" type="button" title="Settings (Esc)">SET</button>
+      </div>
+    </header>
+
+    <!-- Pre-Launch Deck Checklist (DECK_READY only; collapses on CATAPULT_ROLL; hidden in FLYING) -->
+    <aside id="deck-checklist" class="deck-checklist hidden" aria-live="polite">
+      <div id="deck-checklist-full" class="checklist-full">
+        <div class="checklist-title">CV-14 CATAPULT LAUNCH CHECKLIST</div>
+        <div class="checklist-row" id="chk-gear"><span class="chk-dot"></span>GEAR &amp; FLAPS SET</div>
+        <div class="checklist-row" id="chk-thr"><span class="chk-dot"></span>THROTTLE &gt;= 85% / AB (SHIFT / TAB)</div>
+        <div class="checklist-row" id="chk-cat"><span class="chk-dot"></span>FIRE CATAPULT (SPACE)</div>
+        <div class="checklist-row" id="chk-rot"><span class="chk-dot"></span>ROTATE 10&deg; ON BOW (S), THEN LEVEL &amp; G UP</div>
+        <button id="btn-catapult-launch" class="btn-accent checklist-launch-btn" type="button">CATAPULT LAUNCH</button>
+      </div>
+      <div id="deck-checklist-strip" class="checklist-strip hidden">
+        CATAPULT FIRING — PITCH TO 10&deg; (S), THEN LEVEL
+      </div>
+    </aside>
+
+    <!-- Radio / Tactical Callout Strip (brief, unobtrusive) -->
+    <div id="radio-banner" class="radio-banner hidden" aria-live="polite">
+      <span id="radio-callsign" class="radio-callsign">BOREALIS TOWER</span>
+      <span id="radio-text" class="radio-text"></span>
+    </div>
+
+    <!-- Main Menu / Sortie Select Overlay -->
+    <section id="menu-overlay" class="overlay menu-overlay">
+      <div class="menu-panel">
+        <div class="menu-header">
+          <div>
+            <div class="menu-kicker-row">
+              <div class="menu-kicker">OPERATION: BOREAL CEILING // CV-14 BOREALIS</div>
+              <span id="app-version" class="version-badge">v2.0</span>
+            </div>
+            <h1 class="menu-title">RED <span>CEILING</span></h1>
+            <p class="menu-subtitle">BOREAL STRAIT &nbsp; / &nbsp; NAVAL AIR WING 14</p>
+          </div>
+          <div class="aircraft-badge">
+            <div id="badge-code" class="badge-code">VX-17</div>
+            <div id="badge-name" class="badge-name">SKUA</div>
+            <div id="badge-spec" class="badge-spec">BALANCED NAVAL STRIKE</div>
+          </div>
+        </div>
+
+        <div class="menu-controls-row">
+          <div class="mode-switch">
+            <span class="label-muted">MODE</span>
+            <button id="menu-mode-easy" class="seg-btn active" type="button">EASY</button>
+            <button id="menu-mode-pro" class="seg-btn" type="button">PRO</button>
+          </div>
+          <div id="aircraft-grid" class="aircraft-switch" role="group" aria-label="Aircraft Hangar">
+            <button class="seg-btn active" type="button" data-aircraft="vx-17" title="VX-17 Skua — Balanced Naval Strike">VX-17</button>
+            <button class="seg-btn" type="button" data-aircraft="ix-24" title="IX-24 Gyrfalcon — Variable-Sweep Interceptor">IX-24</button>
+            <button class="seg-btn" type="button" data-aircraft="sx-09" title="SX-09 Ptarmigan — Stealth Agility Demonstrator">SX-09</button>
+          </div>
+          <div class="quick-actions">
+            <button id="menu-btn-settings" class="btn-ghost" type="button">SETTINGS</button>
+            <button id="menu-btn-launch" class="btn-primary" type="button">MISSION BRIEF</button>
+          </div>
+        </div>
+
+        <div class="flight-brief">
+          <div aria-live="polite"><b id="brief-name"></b><p id="brief-task"></p></div>
+          <button class="btn-ghost" id="practice-final" type="button">PRACTICE LANDING</button>
+        </div>
+        <div id="progress"></div><div id="sortie-grid" class="sortie-grid"></div>
+        <details class="flight-school"><summary>FLIGHT SCHOOL &nbsp; / &nbsp; Launch · Combat · Landing</summary>
+          <section><p><b>01 &nbsp; LAUNCH</b>Max throttle + AB, then CATAPULT or Space. Pull the stick down or hold S as you leave the bow. Climb at 10°, then retract gear and flaps.</p>
+          <p><b>02 &nbsp; INTERCEPT</b>Bank toward the red arrow. Hold 310–370 KT for tighter turns. Keep the target ahead until locked, then press MSL or R. Use FLARE or X against incoming missiles.</p>
+          <p><b>03 &nbsp; RECOVER</b>Approach CV-14 from the south, heading 000°. Lower gear and flaps. Aim for two white and two red lights at 140–160 KT. Keep sink below 7.2 m/s. Power up at contact for a second chance if the hook misses.</p></section>
+        </details>
+
+        <div class="controls-legend">
+          <span><strong>W/S</strong> Pitch</span>
+          <span><strong>A/D</strong> Roll</span>
+          <span><strong>Q/E</strong> Yaw</span>
+          <span><strong>Shift/Z</strong> Throttle</span>
+          <span><strong>Tab</strong> AB</span>
+          <span><strong>F</strong> Flaps</span>
+          <span><strong>G</strong> Gear/Hook</span>
+          <span><strong>B</strong> Brake</span>
+          <span><strong>Space</strong> Gun/Cat</span>
+          <span><strong>T</strong> Lock</span>
+          <span><strong>R</strong> Missile</span>
+          <span><strong>X</strong> Flare</span>
+          <span><strong>C</strong> View</span>
+          <span><strong>L</strong> Look Back</span>
+        </div>
+        <div id="touch-legend" class="touch-legend hidden">
+          <span><strong>L-STICK</strong> Pitch / Roll</span>
+          <span><strong>R-RAIL</strong> Throttle / AB / BRK</span>
+          <span><strong>R-PAD</strong> Fire / MSL / Flare / Gear</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pause-overlay" class="overlay center-overlay hidden">
+      <div class="modal-card compact-card">
+        <div class="modal-title">SORTIE PAUSED</div>
+        <div class="modal-sub" id="pause-sortie-info">CV-14 // Boreal Strait</div>
+        <div class="modal-actions">
+          <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
+          <button id="btn-restart-paused" class="btn-ghost" type="button">RESTART</button>
+          <button id="btn-pause-settings" class="btn-ghost" type="button">SETTINGS</button>
+          <button id="btn-pause-menu" class="btn-ghost" type="button">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings Modal (persisted in localStorage) -->
+    <section id="settings-overlay" class="overlay center-overlay hidden">
+      <div class="modal-card settings-card">
+        <div class="modal-header-row">
+          <div class="modal-title-group">
+            <div class="modal-title">AVIONICS &amp; CONTROL SETTINGS</div>
+            <span id="settings-version" class="modal-version">v2.0</span>
+          </div>
+          <button id="btn-settings-close" class="btn-ghost small-btn" type="button">DONE</button>
+        </div>
+        <div class="settings-grid">
+          <label class="setting-item">
+            <span>Flight Mode</span>
+            <select id="set-flight-mode">
+              <option value="EASY">EASY (Auto-Level Assist)</option>
+              <option value="PRO">PRO (Unassisted 6-DOF)</option>
+            </select>
+          </label>
+          <label class="setting-item">
+            <span>Touch Controls</span>
+            <select id="set-touch-mode">
+              <option value="auto">Auto Detect</option>
+              <option value="on">Always On</option>
+              <option value="off">Always Off</option>
+            </select>
+          </label>
+          <label class="setting-item">
+            <span>Pitch Sensitivity <strong id="val-pitch-sens">1.00</strong></span>
+            <input id="set-pitch-sens" type="range" min="0.4" max="2.0" step="0.05" value="1.0">
+          </label>
+          <label class="setting-item">
+            <span>Roll Sensitivity <strong id="val-roll-sens">1.00</strong></span>
+            <input id="set-roll-sens" type="range" min="0.4" max="2.0" step="0.05" value="1.0">
+          </label>
+          <label class="setting-item">
+            <span>Yaw Sensitivity <strong id="val-yaw-sens">1.00</strong></span>
+            <input id="set-yaw-sens" type="range" min="0.4" max="2.0" step="0.05" value="1.0">
+          </label>
+          <label class="setting-item">
+            <span>Stick Deadzone <strong id="val-deadzone">0.08</strong></span>
+            <input id="set-deadzone" type="range" min="0.00" max="0.25" step="0.01" value="0.08">
+          </label>
+          <label class="setting-item">
+            <span>Camera FOV <strong id="val-fov">68&deg;</strong></span>
+            <input id="set-fov" type="range" min="55" max="85" step="1" value="68">
+          </label>
+          <label class="setting-item">
+            <span>Master Volume <strong id="val-volume">65%</strong></span>
+            <input id="set-volume" type="range" min="0" max="100" step="5" value="65">
+          </label>
+          <label class="setting-check">
+            <input id="set-invert-y" type="checkbox">
+            <span>Invert Pitch Axis (W pulls up)</span>
+          </label>
+          <label class="setting-check">
+            <input id="set-mouse-assist" type="checkbox">
+            <span>Gentle Mouse Yoke Assist</span>
+          </label>
+          <label class="setting-check">
+            <input id="set-auto-lock" type="checkbox" checked>
+            <span>Auto-Lock In-View Target (hides LOCK)</span>
+          </label>
+          <label class="setting-check">
+            <input id="set-rear-mirror" type="checkbox" checked>
+            <span>Cockpit Rear-View DAS Cam (6-O&rsquo;Clock)</span>
+          </label>
+          <label class="setting-check">
+            <input id="set-takeoff-guide" type="checkbox" checked>
+            <span>Takeoff Checklist &amp; Rotation Cue</span>
+          </label>
+          <label class="setting-check">
+            <input id="set-landing-guide" type="checkbox" checked>
+            <span>Landing ICLS, Glide Gates &amp; Approach HUD</span>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-settings-reset" class="btn-ghost" type="button">RESET DEFAULTS</button>
+          <button id="btn-settings-apply" class="btn-primary" type="button">SAVE &amp; CLOSE</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Non-Obstructing Debrief / Black-Box Overlay (preserves live 3D aircraft/carrier/crash view) -->
+    <dialog id="orders">
+      <div class="ops-body">
+        <small id="ops-meta"></small><h2 id="ops-title"></h2>
+        <canvas id="chart" width="700" height="180"></canvas><ol id="ops-route"></ol>
+        <p id="ops-bonus"></p>
+        <div id="ops-fit"></div>
+        <div id="ops-fleet"></div>
+        <div id="bars"></div><p id="ops-spec"></p><div id="ops-points"></div><div id="ops-mods"></div>
+      </div>
+      <div class="ops-actions"><button class="btn-ghost" id="ops-back">BACK</button><button class="btn-primary" id="ops-go">FLY SORTIE</button></div>
+    </dialog>
+    <section id="debrief-overlay" class="debrief-overlay hidden" aria-live="polite">
+      <div class="debrief-card">
+        <div class="debrief-hero-row">
+          <div>
+            <div id="debrief-kicker" class="debrief-kicker">CV-14 RECOVERY TELEMETRY</div>
+            <div id="debrief-hero-wire" class="debrief-hero-wire">3-WIRE</div>
+          </div>
+          <div id="debrief-hero-grade" class="debrief-hero-grade">S</div>
+        </div>
+        <h2 id="debrief-title" class="debrief-title">3-WIRE PERFECT ARREST</h2>
+        <p id="debrief-detail" class="debrief-detail"></p>
+        <div id="debrief-coach" class="debrief-coach hidden"></div>
+        <div id="grade-meter"></div><div id="score-lines"></div>
+        <div class="debrief-stats" id="debrief-stats"></div>
+        <div class="debrief-actions">
+          <button id="btn-debrief-retry" class="btn-primary" type="button">FLY AGAIN</button>
+          <button id="btn-debrief-next" class="btn-accent hidden" type="button">NEXT SORTIE</button>
+          <button id="btn-debrief-menu" class="btn-ghost" type="button">SORTIE MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Mobile Touch Controls: LEFT floating flight stick, RIGHT edge throttle/AB/BRK + tactical cluster -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <!-- Left floating joystick zone -->
+      <div id="touch-stick-zone" class="touch-stick-zone">
+        <div id="touch-stick-base" class="touch-stick-base">
+          <div id="touch-stick-knob" class="touch-stick-knob"></div>
+        </div>
+        <div class="touch-hint">PITCH / ROLL</div>
+      </div>
+
+      <!-- Right thumb tactical buttons -->
+      <div class="touch-tactical-cluster">
+        <div class="touch-row">
+          <button id="tbtn-yaw-l" class="tbtn tbtn-sm" type="button">YAW L</button>
+          <button id="tbtn-yaw-r" class="tbtn tbtn-sm" type="button">YAW R</button>
+          <button id="tbtn-lock" class="tbtn tbtn-sm" type="button">LOCK</button>
+        </div>
+        <div class="touch-row">
+          <button id="tbtn-gear" class="tbtn tbtn-sm" type="button">GEAR</button>
+          <button id="tbtn-flap" class="tbtn tbtn-sm" type="button">FLAP</button>
+          <button id="tbtn-flare" class="tbtn tbtn-sm tbtn-amber" type="button">FLARE</button>
+        </div>
+        <div class="touch-row">
+          <button id="tbtn-msl" class="tbtn tbtn-lg tbtn-cyan" type="button">MSL</button>
+          <button id="tbtn-fire" class="tbtn tbtn-xl tbtn-red" type="button">FIRE</button>
+        </div>
+      </div>
+
+      <!-- Right-edge continuous throttle slider + AB + BRK -->
+      <div class="touch-throttle-rail">
+        <button id="tbtn-ab" class="tbtn tbtn-rail tbtn-amber" type="button">AB</button>
+        <div id="touch-throttle-track" class="throttle-slider-wrap" role="slider" aria-label="Throttle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="55">
+          <input id="touch-throttle-slider" class="sr-only-slider" type="range" min="0" max="100" step="1" value="55" tabindex="-1" aria-hidden="true">
+          <div class="throttle-track">
+            <div class="throttle-ab-mark" title="Afterburner Gate (85%)"></div>
+            <div id="touch-throttle-fill" class="throttle-fill"></div>
+            <div id="touch-throttle-thumb" class="throttle-thumb"></div>
+          </div>
+          <span id="touch-throttle-val" class="throttle-readout">55%</span>
+        </div>
+        <button id="tbtn-brk" class="tbtn tbtn-rail" type="button">BRK</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+<aside id="rotate"><strong>↻</strong>ROTATE TO FLY<small>LANDSCAPE ONLY</small></aside></body>
+</html>

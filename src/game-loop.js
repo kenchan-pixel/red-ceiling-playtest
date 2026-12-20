@@ -38,6 +38,9 @@ export class FlightGameLoop {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
     this.scene = new THREE.Scene();
+    this.deckLight = new THREE.DirectionalLight(0xffebcf,2.2);
+    this.deckLight.position.set(8,12,6);
+    this.scene.add(this.deckLight);
     this.camera = new THREE.PerspectiveCamera(68, 16 / 10, 0.35, 32000);
     this.rearCamera = new THREE.PerspectiveCamera(74, 2.5, 0.5, 32000);
     this.lookBackHeld = false;
@@ -203,6 +206,7 @@ export class FlightGameLoop {
   }
 
   loadSortie(sortieId, startImmediately = true) {
+    this.camera.clearViewOffset();
     this.currentSortie = getSortieById(sortieId);
     const weather = WEATHER_PRESETS[this.currentSortie.weather] ?? WEATHER_PRESETS.ARCTIC_DAWN;
     this.atmosphere.applyWeather(weather);
@@ -227,7 +231,8 @@ export class FlightGameLoop {
     this.controls.setModalOpen(false);
     this.clearWarnings();
 
-    if (this.currentSortie.startMode === 'AIRBORNE' && this.currentSortie.startState) {
+    if (this.currentSortie.id === 'sortie-12') this.systems.hullPct = 61;
+    if (startImmediately && this.currentSortie.startMode === 'AIRBORNE' && this.currentSortie.startState) {
       const st = this.currentSortie.startState;
       this.physics.setState({
         x: st.x,
@@ -263,8 +268,15 @@ export class FlightGameLoop {
     this.hooks.onStateChange?.(this.state, this);
   }
 
+  breakStorm() {
+    this.atmosphere.applyWeather(WEATHER_PRESETS.ARCTIC_DAWN);
+    this.terrain.applyWaterTheme(WEATHER_PRESETS.ARCTIC_DAWN);
+    this.physics.crosswindX = 0;
+  }
+
   startFinalPractice() {
     this.loadSortie('free-flight', false);
+    this.camera.clearViewOffset();
     this.practiceFinal = true;
     this.physics.crosswindX = 0;
     this.landing.reset();
@@ -375,13 +387,13 @@ export class FlightGameLoop {
     this.hooks.onStateChange?.(this.state, this);
   }
 
-  triggerAirframeDestroyed() {
+  triggerAirframeDestroyed(carrierLost = false) {
     const p = this.physics;
     const report = {
       outcome: 'CRASHED',
       missionSuccess: false,
-      title: this.systems.hitCause || CRASH_REASONS.AIRFRAME_DESTROYED,
-      detail: `Airframe integrity reached 0% (${this.systems.hitCause || 'structural failure'}).`,
+      title: carrierLost ? 'CV-14 LOST' : this.systems.hitCause || CRASH_REASONS.AIRFRAME_DESTROYED,
+      detail: carrierLost ? "A strike reached the deck. Intercept the red threats before they cross CV-14." : `Airframe integrity reached 0% (${this.systems.hitCause || 'structural failure'}).`,
       grade: 'MIA',
       surface: 'IN-FLIGHT BREAKUP',
       iasKts: Math.round(p.iasKts),
@@ -394,7 +406,7 @@ export class FlightGameLoop {
       ringsCleared: this.mission.ringsCleared,
       kills: this.mission.kills,
       timeSec: Math.round(this.elapsedSec),
-      coachTip: this.systems.hitCause === 'STRUCTURAL OVER-G'
+      coachTip: carrierLost ? 'Turn back toward CV-14 after the first wave. Prioritise the missiles.' : this.systems.hitCause === 'STRUCTURAL OVER-G'
         ? 'Ease stick pull below 8.8 G — manage corner speed (310–370 KTS) to prevent airframe fatigue.'
         : 'Stay below the radar ceiling, pop flares (X) on missile lock, and break hard across threat bearing.',
     };
@@ -402,6 +414,7 @@ export class FlightGameLoop {
   }
 
   stepFixed(dt) {
+    if (this.rotationBlocked) return;
     if (this.stagedFrozen) return;
     if (this.controls.consumeAction('settings')) {
       this.hooks.onToggleSettings?.();
@@ -418,18 +431,17 @@ export class FlightGameLoop {
       this.atmosphere.update(dt, this.camera.position);
       this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission.forceRedCeilingGlow, Boolean(this.controls.settings.landingGuide));
       if (this.state === 'MENU') {
-        if (this.currentSortie.startMode !== 'AIRBORNE') {
+        {
           this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
           this.playerMesh.root.position.y = this.physics.position.y;
         }
-        this.cameraRig.orbitAngle += dt * 0.08;
-        const deck = getCarrierDeckInfo();
-        this.camera.position.set(
-          Math.sin(this.cameraRig.orbitAngle) * 145,
-          68,
-          deck.z + Math.cos(this.cameraRig.orbitAngle) * 175,
-        );
-        this.camera.lookAt(0, 24, deck.z - 220);
+        this.cameraRig.orbitAngle += dt * 0.18;
+        const a = 1.06 + Math.sin(this.cameraRig.orbitAngle)*0.38;
+        const p = this.physics.position;
+        const d = Math.max(19,32/this.camera.aspect);
+        this.camera.position.set(p.x + Math.sin(a)*d, p.y+5.6, p.z+Math.cos(a)*d);
+        this.camera.lookAt(p.x,p.y,p.z);
+        this.camera.setViewOffset(this.hud.width,this.hud.height,-this.hud.width*0.15,this.hud.height*0.075,this.hud.width,this.hud.height);
       }
       return;
     }
@@ -666,6 +678,7 @@ export class FlightGameLoop {
   }
 
   renderFrame() {
+    this.deckLight.visible = this.state === 'MENU';
     this.renderer.setScissorTest(false);
     this.renderer.setViewport(0, 0, this.hud.width, this.hud.height);
     this.renderer.render(this.scene, this.camera);
@@ -689,7 +702,7 @@ export class FlightGameLoop {
       this.cockpit.root.visible = prevCockpitVis;
     }
 
-    this.hud.render(this);
+    if (this.state !== 'MENU') this.hud.render(this);
     if (this.isTouchVisible()) this.hooks.onTouchStatusTick?.(this);
   }
 

@@ -211,6 +211,15 @@ export const WEATHER_PRESETS = {
   },
 };
 
+
+const trap = {type:'RUNWAY_RECOVERY', label:'CV-14  /  CATCH A WIRE', requiredSite:'carrier', requireWire:true, radarCeilingFt:null};
+const recover = {type:'RUNWAY_RECOVERY', label:'LAND AT BOREAL OR CV-14', radarCeilingFt:null};
+function flight(label, callsign, formation, headingDeg=180) {
+  return {type:'AIR_INTERCEPT',label,enemies:formation.map(([x,y,z,personality='AGGRESSIVE'],i)=>({
+    callsign:callsign+'-'+(i+1),x,y,z,personality,headingDeg,speedKts:personality==='ACE'?385:315
+  }))};
+}
+const airborne = (y,z,headingDeg=0)=>({startMode:'AIRBORNE',startState:{x:0,y,z,headingDeg,speedKts:350}});
 export const CAMPAIGN_SORTIES = [
   {
     id: 'sortie-01',
@@ -593,10 +602,11 @@ export const CAMPAIGN_SORTIES = [
     act: 'ACT III',
     title: 'WHITE-OUT SCRAMBLE',
     subtitle: 'Emergency Launch · Anti-Ship Wave Defense',
-    description: 'Scramble off CV-14 under blizzard attack to intercept bombers. Unlocks in v2.0.',
+    description: 'Stop the bombers, then two anti-ship missiles and their escort. One leak sinks CV-14.',
     weather: 'BLIZZARD',
-    locked: true,
-    unlockVersion: 'v2.0',
+    radioIntro:{callsign:'CV-14',text:'Scramble! Stop both bombers, then defend the ship against missiles. No leaks.'},locked:false,startMode:'DECK_READY',phases:[
+      flight('INTERCEPT TWO BOMBERS','ANVIL',[[-190,320,-4500,'PATROL'],[240,340,-5100,'PATROL']]),
+      flight('STOP 2 MISSILES + ESCORT','SPEAR',[[-190,260,-6050],[200,275,-6750],[0,360,-4850,'ACE']]),trap],
   },
   {
     id: 'sortie-10',
@@ -604,10 +614,12 @@ export const CAMPAIGN_SORTIES = [
     act: 'ACT III',
     title: 'CITADEL BREACH',
     subtitle: 'Triple Radar Wall · Deep Reactor Strike',
-    description: 'Breach three layered ceilings and strike the canyon core. Unlocks in v2.0.',
+    description: 'Breach three layered ceilings and strike the canyon core.',
     weather: 'POLAR_NIGHT',
-    locked: true,
-    unlockVersion: 'v2.0',
+    radioIntro:{callsign:"AWACS",text:"Each radar buys 200 FT. Save heavy rounds for the twin cores."},locked:false,...airborne(125,-450), radarCeilingFt:600,phases:[
+      {type:'STRIKE_TARGET', label:'BREAK THE RADAR LINE · +200 FT EACH',raiseCeilingPerRadarFt:200,
+        targets:[-2800,-4530,-6350].map((z,i)=>({callsign:'WALL-'+(i+1),kind:'RADAR_DOME',x:[-125,160,-200][i],z,hp:100}))},
+      {type:'STRIKE_TARGET',label:'DESTROY BOTH REACTOR CORES', targets:[-1,1].map((d,i)=>({callsign:'CORE-'+(i+1),kind:'CMD_BUNKER',x:d*210,z:-7800+i*270,hp:170}))},recover],
   },
   {
     id: 'sortie-11',
@@ -615,10 +627,10 @@ export const CAMPAIGN_SORTIES = [
     act: 'ACT III',
     title: 'CROWN OF FROST',
     subtitle: '1v3 Coordinated Ace Squadron Duel',
-    description: 'Stratosphere energy-combat showdown against three coordinated aces. Unlocks in v2.0.',
+    description: 'Stratosphere energy-combat showdown against three coordinated aces.',
     weather: 'ARCTIC_DAWN',
-    locked: true,
-    unlockVersion: 'v2.0',
+    radioIntro:{callsign:"AWACS",text:"Three aces closing on both flanks. Isolate one before they surround you."},locked:false,...airborne(1660,-3200),phases:[
+      flight('SURVIVE THE PINCER · THREE ACES','CROWN',[[-1480,1750,-6400,'ACE'],[1460,1510,-6500,'ACE'],[0,2040,-8600,'ACE']]),recover],
   },
   {
     id: 'sortie-12',
@@ -626,11 +638,14 @@ export const CAMPAIGN_SORTIES = [
     act: 'ACT III',
     title: 'DAWN HOMECOMING',
     subtitle: 'Damaged Airframe · Storm-to-Dawn Finale',
-    description: 'Limping home on limited fuel through clearing storm to final CV-14 trap. Unlocks in v2.0.',
-    weather: 'DUSK_STRIKE',
-    locked: true,
-    unlockVersion: 'v2.0',
+    description: 'Limping home on limited fuel through clearing storm to final CV-14 trap.',
+    weather: 'BLIZZARD',
+    radioIntro:{callsign:"CV-14",text:"Hull at 61%. Clear the rearguard and bring her home before the tanks run dry."},locked:false,...airborne(490,-8000,180),fuelStart:34,phases:[
+      flight('BREAK THROUGH THE REARGUARD','ASH',[[-260,390,-4800],[300,510,-4300]],0),trap],
   },
+  {id:'endless',code:'∞',act:'SURVIVAL',title:'ENDLESS SCRAMBLE',subtitle:'Wave survival',
+    description:'Clear each wave for fuel and ammunition. Survive as long as possible.',weather:'HIGH_OVERCAST',
+    locked:false,...airborne(820,-3400),phases:[flight('WAVE 1 · SURVIVE','WOLF',[[0,780,-6450,'PATROL']])]},
 ];
 
 export function getSortieById(id) {
@@ -639,6 +654,10 @@ export function getSortieById(id) {
 
 // Optional objectives are shared by the operations board and the flight recorder.
 export const ORDERS = {
+  'sortie-09':['ix-24','Cut off the second flight','Clear both waves within 120 s',g=>g.mission.interceptTime!=null && g.mission.interceptTime<=120],
+  'sortie-10':['vx-17','Heavy missiles crack reactor armour','Keep at least two missiles',g=>g.systems.ammoMissile>=2],
+  'sortie-11':['ix-24','One locked hit can down an ace','Keep at least 80% hull',g=>g.systems.hullPct>=80],
+  'sortie-12':['vx-17','Tank capacity buys a second approach','Finish on wire 3 with 10% fuel', (g,r)=>r.wire===3 && g.systems.fuelPct>=10],
   'sortie-01': ['vx-17', 'Extra armour for your first launch', 'Stay at or below 900 FT through all 7 gates', g => !g.mission.bonusLost],
   'sortie-02': ['ix-24', 'Fast missiles for the second wave', 'Destroy all 5 aircraft within 100 s', g => g.mission.interceptTime != null && g.mission.interceptTime <= 100],
   'sortie-03': ['vx-17', 'Heavy missiles can break HQ in one shot', 'Kill RADAR-ALPHA first to delay SAMs by 20 s', g => !g.mission.bonusLost],
