@@ -3,19 +3,24 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 
-function createNavalLiveryTexture() {
+function createNavalLiveryTexture(theme = 'vx-17') {
   const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
 
-  // High-contrast Arctic Naval base: crisp ice-grey upper surfaces.
-  ctx.fillStyle = '#a5b6c4';
+  const palettes = {
+    'vx-17': { base: '#a5b6c4', mid: '#526879', hi: '#b9c9d6', dark: '#263846', stripe: '#ef394b', trim: '#f4f7f5', dash: '#ffb84d' },
+    'ix-24': { base: '#dce7f2', mid: '#2f5d8f', hi: '#eef5fc', dark: '#1a2f4a', stripe: '#228be6', trim: '#f7fbff', dash: '#ffd43b' },
+    'sx-09': { base: '#34414e', mid: '#232c36', hi: '#4b5c6d', dark: '#141a21', stripe: '#f59f00', trim: '#dde6ee', dash: '#5effc8' },
+  };
+  const pal = palettes[theme] ?? palettes['vx-17'];
+
+  ctx.fillStyle = pal.base;
   ctx.fillRect(0, 0, size, size);
 
-  // Mid-slate central dorsal camouflage wedge.
-  ctx.fillStyle = '#526879';
+  ctx.fillStyle = pal.mid;
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.lineTo(310, 0);
@@ -24,8 +29,7 @@ function createNavalLiveryTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Sunlit wing-panel ice-grey highlight block.
-  ctx.fillStyle = '#b9c9d6';
+  ctx.fillStyle = pal.hi;
   ctx.beginPath();
   ctx.moveTo(230, 80);
   ctx.lineTo(512, 40);
@@ -34,8 +38,7 @@ function createNavalLiveryTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Dark slate underside / intake trim block.
-  ctx.fillStyle = '#263846';
+  ctx.fillStyle = pal.dark;
   ctx.beginPath();
   ctx.moveTo(0, 410);
   ctx.lineTo(320, 355);
@@ -44,7 +47,6 @@ function createNavalLiveryTexture() {
   ctx.closePath();
   ctx.fill();
 
-  // Subtle recessed panel seams and rivet dots.
   ctx.strokeStyle = 'rgba(20, 30, 40, 0.34)';
   ctx.lineWidth = 2;
   for (let i = 64; i < size; i += 64) {
@@ -64,15 +66,14 @@ function createNavalLiveryTexture() {
     }
   }
 
-  // Prominent crimson Arctic ID stripe + crisp off-white tactical trim (no directional text on mirrored wings).
-  ctx.fillStyle = '#ef394b';
+  ctx.fillStyle = pal.stripe;
   ctx.fillRect(0, 32, size, 28);
-  ctx.fillStyle = '#f4f7f5';
+  ctx.fillStyle = pal.trim;
   ctx.fillRect(0, 62, size, 12);
-  ctx.fillStyle = '#263846';
+  ctx.fillStyle = pal.dark;
   ctx.fillRect(0, 76, size, 8);
 
-  ctx.strokeStyle = '#ffb84d';
+  ctx.strokeStyle = pal.dash;
   ctx.setLineDash([12, 8]);
   ctx.lineWidth = 4;
   ctx.beginPath();
@@ -86,7 +87,7 @@ function createNavalLiveryTexture() {
   return tex;
 }
 
-function createTailDecalTexture() {
+function createTailDecalTexture(theme = 'vx-17') {
   const w = 256;
   const h = 256;
   const c = document.createElement('canvas');
@@ -94,23 +95,27 @@ function createTailDecalTexture() {
   c.height = h;
   const ctx = c.getContext('2d');
 
-  ctx.fillStyle = '#8fa3b4';
+  const cfg = theme === 'ix-24'
+    ? { top: '#c6d6e6', bot: '#264d7a', band: '#228be6', text: '24' }
+    : theme === 'sx-09'
+      ? { top: '#3c4a58', bot: '#1e2630', band: '#f59f00', text: '09' }
+      : { top: '#8fa3b4', bot: '#526879', band: '#ef394b', text: '17' };
+
+  ctx.fillStyle = cfg.top;
   ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = '#526879';
+  ctx.fillStyle = cfg.bot;
   ctx.fillRect(0, h * 0.45, w, h * 0.55);
 
-  // Bold crimson upper fin band.
-  ctx.fillStyle = '#ef394b';
+  ctx.fillStyle = cfg.band;
   ctx.fillRect(0, 0, w, 62);
   ctx.fillStyle = '#f6f8fa';
   ctx.fillRect(0, 62, w, 12);
 
-  // Large high-contrast off-white aircraft number '17'.
   ctx.fillStyle = '#f4f7fa';
   ctx.font = 'bold 116px Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('17', w * 0.5, h * 0.62);
+  ctx.fillText(cfg.text, w * 0.5, h * 0.62);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -237,27 +242,30 @@ function createExtrudedWing(points, depth, material) {
 
 export function createPlayerAircraftMesh(spec) {
   const root = new THREE.Group();
-  const liveryTex = createNavalLiveryTexture();
-  const tailTex = createTailDecalTexture();
+  const variant = spec?.id ?? 'vx-17';
+  const isSweep = variant === 'ix-24';
+  const isStealth = variant === 'sx-09';
+  const liveryTex = createNavalLiveryTexture(variant);
+  const tailTex = createTailDecalTexture(variant);
   const nozzleGlowTex = createNozzleGlowTexture();
 
   const hullMat = new THREE.MeshStandardMaterial({
     map: liveryTex,
-    roughness: 0.48,
-    metalness: 0.18,
+    roughness: isStealth ? 0.58 : 0.48,
+    metalness: isStealth ? 0.28 : 0.18,
   });
   const tailMat = new THREE.MeshStandardMaterial({
     map: tailTex,
-    roughness: 0.44,
+    roughness: isStealth ? 0.52 : 0.44,
     metalness: 0.18,
   });
   const darkMetal = new THREE.MeshStandardMaterial({
-    color: '#2c3c4a',
+    color: isStealth ? '#1b222a' : '#2c3c4a',
     roughness: 0.36,
     metalness: 0.68,
   });
   const accentRed = new THREE.MeshStandardMaterial({
-    color: '#ef394b',
+    color: isSweep ? '#228be6' : isStealth ? '#f59f00' : '#ef394b',
     roughness: 0.38,
     metalness: 0.22,
   });
@@ -306,8 +314,8 @@ export function createPlayerAircraftMesh(spec) {
   const noseGeo = new THREE.LatheGeometry(nosePts, 14);
   noseGeo.rotateX(Math.PI / 2);
   const nose = new THREE.Mesh(noseGeo, darkMetal);
-  nose.scale.set(1.06, 0.68, 1.0);
-  nose.position.set(0, -0.02, -8.5);
+  nose.scale.set(isStealth ? 1.18 : 1.06, isStealth ? 0.58 : 0.68, isSweep ? 1.24 : 1.0);
+  nose.position.set(0, -0.02, isSweep ? -9.1 : -8.5);
   root.add(nose);
 
   const pitot = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 1.2, 6), darkMetal);
@@ -340,29 +348,78 @@ export function createPlayerAircraftMesh(spec) {
     root.add(chevron);
   }
 
-  // Swept airfoil main wings.
-  const wingL = createExtrudedWing([[-1.4, -2.2], [-6.9, 1.35], [-6.9, 2.85], [-1.4, 2.6]], 0.22, hullMat);
-  wingL.position.y = -0.04;
-  const wingR = createExtrudedWing([[1.4, -2.2], [6.9, 1.35], [6.9, 2.85], [1.4, 2.6]], 0.22, hullMat);
-  wingR.position.y = -0.04;
-  root.add(wingL, wingR);
+  // Main wings: variable-sweep pivots for IX-24, cranked stealth delta + canards for SX-09, swept Skua for VX-17!
+  let wingLPivot = null;
+  let wingRPivot = null;
+  let canardLPivot = null;
+  let canardRPivot = null;
+  if (isSweep) {
+    // Fixed glove roots + rotating outer sweep panels (20 deg forward -> 64 deg swept back!).
+    const gloveL = createExtrudedWing([[-1.35, -2.6], [-2.55, -0.9], [-2.55, 1.8], [-1.35, 2.3]], 0.24, hullMat);
+    const gloveR = createExtrudedWing([[1.35, -2.6], [2.55, -0.9], [2.55, 1.8], [1.35, 2.3]], 0.24, hullMat);
+    root.add(gloveL, gloveR);
+
+    wingLPivot = new THREE.Group();
+    wingLPivot.position.set(-2.0, -0.03, -0.4);
+    wingLPivot.add(createExtrudedWing([[0.2, -0.55], [-6.1, 0.75], [-6.1, 1.9], [0.2, 1.4]], 0.20, hullMat));
+    wingRPivot = new THREE.Group();
+    wingRPivot.position.set(2.0, -0.03, -0.4);
+    wingRPivot.add(createExtrudedWing([[-0.2, -0.55], [6.1, 0.75], [6.1, 1.9], [-0.2, 1.4]], 0.20, hullMat));
+    root.add(wingLPivot, wingRPivot);
+    // Ventral twin strake fins on IX-24.
+    for (const s of [-1, 1]) {
+      const vf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 2.1), accentRed);
+      vf.position.set(s * 1.15, -0.78, 5.2);
+      vf.rotation.z = s * -0.35;
+      root.add(vf);
+    }
+  } else if (isStealth) {
+    const wingL = createExtrudedWing([[-1.25, -2.5], [-4.8, 0.4], [-6.8, 2.6], [-5.2, 3.6], [-1.25, 3.3]], 0.22, hullMat);
+    const wingR = createExtrudedWing([[1.25, -2.5], [4.8, 0.4], [6.8, 2.6], [5.2, 3.6], [1.25, 3.3]], 0.22, hullMat);
+    root.add(wingL, wingR);
+    canardLPivot = new THREE.Group();
+    canardLPivot.position.set(-1.35, 0.14, -4.3);
+    canardLPivot.add(createExtrudedWing([[0, -0.65], [-2.15, 0.5], [-2.15, 1.05], [0, 0.75]], 0.12, accentRed));
+    canardRPivot = new THREE.Group();
+    canardRPivot.position.set(1.35, 0.14, -4.3);
+    canardRPivot.add(createExtrudedWing([[0, -0.65], [2.15, 0.5], [2.15, 1.05], [0, 0.75]], 0.12, accentRed));
+    root.add(canardLPivot, canardRPivot);
+  } else {
+    const wingL = createExtrudedWing([[-1.4, -2.2], [-6.9, 1.35], [-6.9, 2.85], [-1.4, 2.6]], 0.22, hullMat);
+    wingL.position.y = -0.04;
+    const wingR = createExtrudedWing([[1.4, -2.2], [6.9, 1.35], [6.9, 2.85], [1.4, 2.6]], 0.22, hullMat);
+    wingR.position.y = -0.04;
+    root.add(wingL, wingR);
+  }
 
   // Ailerons & flaps mounted on leading-edge hinge pivots so surfaces stay attached.
-  const makeControlPivot = (x, y, z, width, height, depth, mat) => {
+  const makeControlPivot = (x, y, z, width, height, depth, mat, parent = root) => {
     const pivot = new THREE.Group();
     pivot.position.set(x, y, z);
     const panel = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), mat);
     panel.position.set(0, 0, depth * 0.5);
     pivot.add(panel);
-    root.add(pivot);
+    parent.add(pivot);
     return pivot;
   };
-  const aileronLPivot = makeControlPivot(-5.3, -0.04, 2.34, 2.1, 0.14, 0.72, darkMetal);
-  const aileronRPivot = makeControlPivot(5.3, -0.04, 2.34, 2.1, 0.14, 0.72, darkMetal);
-  const flapLPivot = makeControlPivot(-2.9, -0.06, 2.32, 2.2, 0.16, 0.82, hullMat);
-  const flapRPivot = makeControlPivot(2.9, -0.06, 2.32, 2.2, 0.16, 0.82, hullMat);
+  let aileronLPivot;
+  let aileronRPivot;
+  let flapLPivot;
+  let flapRPivot;
+  if (isSweep) {
+    // Mount moving control surfaces directly onto wingLPivot / wingRPivot so they sweep cleanly 20° -> 64°!
+    aileronLPivot = makeControlPivot(-4.5, -0.02, 1.65, 1.9, 0.14, 0.62, darkMetal, wingLPivot);
+    aileronRPivot = makeControlPivot(4.5, -0.02, 1.65, 1.9, 0.14, 0.62, darkMetal, wingRPivot);
+    flapLPivot = makeControlPivot(-2.1, -0.04, 1.45, 2.0, 0.16, 0.68, hullMat, wingLPivot);
+    flapRPivot = makeControlPivot(2.1, -0.04, 1.45, 2.0, 0.16, 0.68, hullMat, wingRPivot);
+  } else {
+    aileronLPivot = makeControlPivot(-5.3, -0.04, 2.34, 2.1, 0.14, 0.72, darkMetal);
+    aileronRPivot = makeControlPivot(5.3, -0.04, 2.34, 2.1, 0.14, 0.72, darkMetal);
+    flapLPivot = makeControlPivot(-2.9, -0.06, 2.32, 2.2, 0.16, 0.82, hullMat);
+    flapRPivot = makeControlPivot(2.9, -0.06, 2.32, 2.2, 0.16, 0.82, hullMat);
+  }
 
-  // Wingtip rails + 6 removable IR missile meshes (synced to ammoMissile count!).
+  // Wingtip rails + removable IR missile meshes (synced to ammoMissile count!).
   const mslMat = new THREE.MeshStandardMaterial({ color: '#e6edf4', roughness: 0.35 });
   const missileVisuals = [];
   const makeRailMissile = (x, y, z) => {
@@ -373,34 +430,80 @@ export function createPlayerAircraftMesh(spec) {
     missileVisuals.push(m);
   };
 
-  for (const s of [-1, 1]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 2.8), darkMetal);
-    rail.position.set(s * 6.95, -0.02, 2.0);
-    root.add(rail);
+  if (isSweep) {
+    // IX-24: nav lights & tip stripes ride with the rotating wing pivots; all 6 missiles hang under fixed gloves/tunnel!
+    for (const s of [-1, 1]) {
+      const wp = s < 0 ? wingLPivot : wingRPivot;
+      const tipStripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 1.15), accentRed);
+      tipStripe.position.set(s * 5.82, 0.03, 1.32);
+      wp.add(tipStripe);
 
-    const tipStripe = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.24, 1.4), accentRed);
-    tipStripe.position.set(s * 6.55, 0.01, 2.05);
-    root.add(tipStripe);
+      const navColor = s < 0 ? '#ff2a3c' : '#25ff8a';
+      const nav = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: navColor }));
+      nav.position.set(s * 6.1, 0.08, 1.35);
+      wp.add(nav);
 
-    const navColor = s < 0 ? '#ff2a3c' : '#25ff8a';
-    const nav = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: navColor }));
-    nav.position.set(s * 7.05, 0.14, 1.25);
-    root.add(nav);
-
-    // Underwing pylons.
-    for (const px of [3.5, 4.9]) {
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 1.2), darkMetal);
-      pylon.position.set(s * px, -0.22, 1.2);
-      root.add(pylon);
+      // Fixed glove & fuselage tunnel pylons.
+      for (const [px, py, pz] of [[1.95, -0.20, 0.2], [2.35, -0.20, 0.8], [0.72, -0.66, 0.4]]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 1.1), darkMetal);
+        pylon.position.set(s * px, py, pz);
+        root.add(pylon);
+      }
     }
+    makeRailMissile(-0.72, -0.82, 0.4);
+    makeRailMissile(0.72, -0.82, 0.4);
+    makeRailMissile(-1.95, -0.36, 0.2);
+    makeRailMissile(1.95, -0.36, 0.2);
+    makeRailMissile(-2.35, -0.36, 0.8);
+    makeRailMissile(2.35, -0.36, 0.8);
+  } else if (isStealth) {
+    // SX-09: no oversized straight wingtip rails; nav lights sit flush at cranked delta tips; 4 conformal missiles!
+    for (const s of [-1, 1]) {
+      const navColor = s < 0 ? '#ff2a3c' : '#25ff8a';
+      const nav = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: navColor }));
+      nav.position.set(s * 6.85, 0.08, 2.65);
+      root.add(nav);
+
+      for (const px of [1.7, 3.2]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 1.1), darkMetal);
+        pylon.position.set(s * px, -0.22, 1.3);
+        root.add(pylon);
+      }
+    }
+    makeRailMissile(-1.7, -0.36, 1.3);
+    makeRailMissile(1.7, -0.36, 1.3);
+    makeRailMissile(-3.2, -0.36, 1.3);
+    makeRailMissile(3.2, -0.36, 1.3);
+  } else {
+    for (const s of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 2.8), darkMetal);
+      rail.position.set(s * 6.95, -0.02, 2.0);
+      root.add(rail);
+
+      const tipStripe = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.24, 1.4), accentRed);
+      tipStripe.position.set(s * 6.55, 0.01, 2.05);
+      root.add(tipStripe);
+
+      const navColor = s < 0 ? '#ff2a3c' : '#25ff8a';
+      const nav = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), new THREE.MeshBasicMaterial({ color: navColor }));
+      nav.position.set(s * 7.05, 0.14, 1.25);
+      root.add(nav);
+
+      // Underwing pylons.
+      for (const px of [3.5, 4.9]) {
+        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 1.2), darkMetal);
+        pylon.position.set(s * px, -0.22, 1.2);
+        root.add(pylon);
+      }
+    }
+    // Order matches firing consumption (outermost -> innermost).
+    makeRailMissile(-3.5, -0.40, 1.25);
+    makeRailMissile(3.5, -0.40, 1.25);
+    makeRailMissile(-4.9, -0.40, 1.45);
+    makeRailMissile(4.9, -0.40, 1.45);
+    makeRailMissile(-7.12, -0.02, 1.85);
+    makeRailMissile(7.12, -0.02, 1.85);
   }
-  // Order matches firing consumption (outermost -> innermost).
-  makeRailMissile(-3.5, -0.40, 1.25);
-  makeRailMissile(3.5, -0.40, 1.25);
-  makeRailMissile(-4.9, -0.40, 1.45);
-  makeRailMissile(4.9, -0.40, 1.45);
-  makeRailMissile(-7.12, -0.02, 1.85);
-  makeRailMissile(7.12, -0.02, 1.85);
 
   // Twin outward-canted (22°) vertical stabilizers with attached red tail caps.
   const vTailShape = [
@@ -434,10 +537,10 @@ export function createPlayerAircraftMesh(spec) {
 
   const vTailL = new THREE.Mesh(tailGeo, tailMat);
   vTailL.position.set(-1.35, 0.55, 5.2);
-  vTailL.rotation.z = THREE.MathUtils.degToRad(22);
+  vTailL.rotation.z = THREE.MathUtils.degToRad(isStealth ? 38 : isSweep ? 14 : 22);
   const vTailR = new THREE.Mesh(tailGeo, tailMat);
   vTailR.position.set(1.52, 0.55, 5.2);
-  vTailR.rotation.z = THREE.MathUtils.degToRad(-22);
+  vTailR.rotation.z = THREE.MathUtils.degToRad(isStealth ? -38 : isSweep ? -14 : -22);
 
   const capGeo = new THREE.BoxGeometry(0.22, 0.24, 1.65);
   const capL = new THREE.Mesh(capGeo, accentRed);
@@ -591,9 +694,9 @@ export function createPlayerAircraftMesh(spec) {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const makeVortexRibbon = (x) => {
+  const makeVortexRibbon = (x, y = 0.02, z = 2.8) => {
     const g = new THREE.Group();
-    g.position.set(x, 0.02, 2.8);
+    g.position.set(x, y, z);
     const geo = new THREE.PlaneGeometry(0.26, 20, 1, 6);
     geo.rotateX(-Math.PI / 2);
     geo.translate(0, 0, 10);
@@ -610,9 +713,22 @@ export function createPlayerAircraftMesh(spec) {
     g.add(hMesh, vMesh);
     return g;
   };
-  const vortexL = makeVortexRibbon(-6.95);
-  const vortexR = makeVortexRibbon(6.95);
-  root.add(vortexL, vortexR);
+  let vortexL;
+  let vortexR;
+  if (isSweep) {
+    vortexL = makeVortexRibbon(-6.1, 0.05, 1.35);
+    vortexR = makeVortexRibbon(6.1, 0.05, 1.35);
+    wingLPivot.add(vortexL);
+    wingRPivot.add(vortexR);
+  } else if (isStealth) {
+    vortexL = makeVortexRibbon(-6.85, 0.08, 2.65);
+    vortexR = makeVortexRibbon(6.85, 0.08, 2.65);
+    root.add(vortexL, vortexR);
+  } else {
+    vortexL = makeVortexRibbon(-6.95, 0.02, 2.8);
+    vortexR = makeVortexRibbon(6.95, 0.02, 2.8);
+    root.add(vortexL, vortexR);
+  }
 
   // Subtle ground/deck contact shadow projected beneath fuselage near landing/parking.
   const contactShadowMat = new THREE.MeshBasicMaterial({
@@ -646,6 +762,18 @@ export function createPlayerAircraftMesh(spec) {
       stabRPivot.rotation.x = -state.pitchCmd * 0.25;
       flapLPivot.rotation.x = state.flapsDown ? 0.55 : 0;
       flapRPivot.rotation.x = state.flapsDown ? 0.55 : 0;
+      if (wingLPivot && wingRPivot) {
+        const sw = THREE.MathUtils.degToRad(Math.max(0, (state.wingSweepDeg ?? 20) - 20));
+        wingLPivot.rotation.y = sw;
+        wingRPivot.rotation.y = -sw;
+        // Counter-rotate wingtip vortex ribbons so condensation trails stream straight aft at high sweep!
+        vortexL.rotation.y = -sw;
+        vortexR.rotation.y = sw;
+      }
+      if (canardLPivot && canardRPivot) {
+        canardLPivot.rotation.x = state.pitchCmd * 0.28;
+        canardRPivot.rotation.x = state.pitchCmd * 0.28;
+      }
       // Negative X rotation opens dorsal airbrake UPWARD into the airflow!
       airbrakePivot.rotation.x = state.airbrake ? -0.72 : 0;
       gearGroup.visible = state.gearDown;

@@ -314,6 +314,12 @@ export class CockpitInstruments {
         ctx.lineTo(px + 6, py + 5);
         ctx.closePath();
         ctx.fill();
+      } else if (shape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
       } else {
         ctx.fillRect(px - 4, py - 4, 8, 8);
       }
@@ -329,6 +335,12 @@ export class CockpitInstruments {
     }
     for (const tgt of sim.mission.strikeTargets) {
       if (tgt.alive) plot(tgt.mesh.position.x, tgt.mesh.position.z, '#ffb84d', 'T', 'square');
+    }
+    for (const z of (sim.mission.reconZones ?? [])) {
+      if (!z.done) plot(z.x, z.z, '#5effc8', 'R', 'circle');
+    }
+    for (const a of (sim.mission.escortAssets ?? [])) {
+      if (a.alive && a.mesh) plot(a.mesh.position.x, a.mesh.position.z, '#2dff8a', 'ESC', 'square');
     }
 
     // Center player chevron.
@@ -361,27 +373,52 @@ export class CockpitInstruments {
 
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.fillStyle = '#5effc8';
-    ctx.fillText('ENG / SYS', 16, 28);
+    ctx.fillText('ENG / SYS', 16, 26);
 
     const n1 = Math.round(45 + p.throttle * 55 + (p.afterburner ? 12 : 0));
     ctx.fillStyle = '#d7ecf8';
-    ctx.font = 'bold 20px Consolas, monospace';
-    ctx.fillText(`N1 L ${n1}%`, 16, 66);
-    ctx.fillText(`N1 R ${n1}%`, 16, 94);
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillText(`N1 L ${n1}%`, 16, 54);
+    ctx.fillText(`N1 R ${n1}%`, 16, 78);
 
     // Fuel bar.
-    ctx.fillStyle = s.bingoFuel ? '#ff4757' : '#5effc8';
-    ctx.fillText(`FUEL ${Math.round(s.fuelPct)}%`, 16, 134);
+    ctx.fillStyle = s.bingoFuel || s.fuelLeakRate > 0.05 ? '#ff4757' : '#5effc8';
+    ctx.fillText(`FUEL ${Math.round(s.fuelPct)}%`, 16, 108);
     ctx.strokeStyle = '#5effc8';
-    ctx.strokeRect(16, 144, 220, 18);
-    ctx.fillRect(18, 146, 216 * (s.fuelPct / 100), 14);
+    ctx.strokeRect(16, 114, 224, 14);
+    ctx.fillRect(18, 116, 220 * (s.fuelPct / 100), 10);
 
     // Hull bar.
     ctx.fillStyle = s.hullPct < 45 ? '#ff4757' : '#4db8ff';
-    ctx.fillText(`HULL ${Math.round(s.hullPct)}%`, 16, 188);
+    ctx.fillText(`HULL ${Math.round(s.hullPct)}%`, 16, 149);
     ctx.strokeStyle = '#4db8ff';
-    ctx.strokeRect(16, 198, 220, 16);
-    ctx.fillRect(18, 200, 216 * (s.hullPct / 100), 12);
+    ctx.strokeRect(16, 155, 224, 14);
+    ctx.fillRect(18, 157, 220 * (s.hullPct / 100), 10);
+
+    // 4 color-coded subsystem status pills (ENG / CTL / TNK / RDR).
+    const subs = s.subsystems ?? { engine: 100, control: 100, fuelSys: 100, radar: 100 };
+    const subItems = [
+      ['ENG', Math.round(subs.engine)],
+      ['CTL', Math.round(subs.control)],
+      ['TNK', Math.round(subs.fuelSys)],
+      ['RDR', Math.round(subs.radar)],
+    ];
+    ctx.textAlign = 'center';
+    subItems.forEach(([lbl, val], idx) => {
+      const px = 16 + idx * 57;
+      const col = val >= 70 ? '#2dff8a' : val >= 40 ? '#ffb84d' : '#ff4757';
+      ctx.fillStyle = val >= 70 ? 'rgba(45,255,138,0.14)' : val >= 40 ? 'rgba(255,184,77,0.16)' : 'rgba(255,71,87,0.22)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(px, 180, 52, 34);
+      ctx.strokeRect(px, 180, 52, 34);
+      ctx.fillStyle = col;
+      ctx.font = 'bold 11px Consolas, monospace';
+      ctx.fillText(lbl, px + 26, 194);
+      ctx.font = 'bold 12px Consolas, monospace';
+      ctx.fillText(`${val}%`, px + 26, 209);
+    });
+    ctx.textAlign = 'left';
 
     // Discrete gear / flap / hook lamps.
     ctx.font = 'bold 16px Consolas, monospace';

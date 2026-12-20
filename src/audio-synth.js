@@ -180,4 +180,24 @@ export class AudioSynth {
     this.playTone(120, 0.25, 'triangle', 0.2);
     setTimeout(() => this.playTone(660, 0.16, 'sine', 0.11), 120);
   }
+
+  playBolter() {
+    this.playTone(190, 0.18, 'sawtooth', 0.16);
+    setTimeout(() => this.playTone(380, 0.28, 'sawtooth', 0.14), 90);
+  }
+
+  playReconComplete() {
+    this.playTone(587, 0.1, 'sine', 0.12);
+    setTimeout(() => this.playTone(880, 0.14, 'sine', 0.12), 80);
+    setTimeout(() => this.playTone(1174, 0.2, 'sine', 0.11), 160);
+  }
+
+  playCeilingRaise() {
+    this.playTone(440, 0.14, 'triangle', 0.11);
+    setTimeout(() => this.playTone(660, 0.22, 'triangle', 0.11), 110);
+  }
+
+  playSubsystemWarn() {
+    this.playTone(520, 0.12, 'square', 0.10);
+  }
 }

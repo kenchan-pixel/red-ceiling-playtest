@@ -54,23 +54,28 @@
           <div>
             <div class="menu-kicker-row">
               <div class="menu-kicker">OPERATION: BOREAL CEILING // CV-14 BOREALIS</div>
-              <span id="app-version" class="version-badge">v1.0</span>
+              <span id="app-version" class="version-badge">v1.5</span>
             </div>
             <h1 class="menu-title">RED <span>CEILING</span></h1>
-            <p class="menu-subtitle">Tactical Naval Aviation over Boreal Strait. Stay under the 900 FT radar ceiling, manage corner speed, and bring your VX-17 &ldquo;Skua&rdquo; home.</p>
+            <p class="menu-subtitle">Tactical Naval Aviation over Boreal Strait. Stay under the radar ceiling, manage subsystems &amp; fuel reserves, and bring your jet home.</p>
           </div>
           <div class="aircraft-badge">
-            <div class="badge-code">VX-17</div>
-            <div class="badge-name">SKUA</div>
-            <div class="badge-spec">TWIN-TAIL NAVAL STRIKE</div>
+            <div id="badge-code" class="badge-code">VX-17</div>
+            <div id="badge-name" class="badge-name">SKUA</div>
+            <div id="badge-spec" class="badge-spec">BALANCED NAVAL STRIKE</div>
           </div>
         </div>
 
         <div class="menu-controls-row">
           <div class="mode-switch">
-            <span class="label-muted">FLIGHT MODEL</span>
-            <button id="menu-mode-easy" class="seg-btn active" type="button">EASY ASSIST</button>
-            <button id="menu-mode-pro" class="seg-btn" type="button">PRO 6-DOF</button>
+            <span class="label-muted">MODE</span>
+            <button id="menu-mode-easy" class="seg-btn active" type="button">EASY</button>
+            <button id="menu-mode-pro" class="seg-btn" type="button">PRO</button>
+          </div>
+          <div id="aircraft-grid" class="aircraft-switch" role="group" aria-label="Aircraft Hangar">
+            <button class="seg-btn active" type="button" data-aircraft="vx-17" title="VX-17 Skua — Balanced Naval Strike">VX-17</button>
+            <button class="seg-btn" type="button" data-aircraft="ix-24" title="IX-24 Gyrfalcon — Variable-Sweep Interceptor">IX-24</button>
+            <button class="seg-btn" type="button" data-aircraft="sx-09" title="SX-09 Ptarmigan — Stealth Agility Demonstrator">SX-09</button>
           </div>
           <div class="quick-actions">
             <button id="menu-btn-settings" class="btn-ghost" type="button">SETTINGS</button>
@@ -124,7 +129,7 @@
         <div class="modal-header-row">
           <div class="modal-title-group">
             <div class="modal-title">AVIONICS &amp; CONTROL SETTINGS</div>
-            <span id="settings-version" class="modal-version">v1.0</span>
+            <span id="settings-version" class="modal-version">v1.5</span>
           </div>
           <button id="btn-settings-close" class="btn-ghost small-btn" type="button">DONE</button>
         </div>
@@ -212,6 +217,7 @@
         </div>
         <h2 id="debrief-title" class="debrief-title">3-WIRE PERFECT ARREST</h2>
         <p id="debrief-detail" class="debrief-detail"></p>
+        <div id="debrief-coach" class="debrief-coach hidden"></div>
         <div class="debrief-stats" id="debrief-stats"></div>
         <div class="debrief-actions">
           <button id="btn-debrief-retry" class="btn-primary" type="button">FLY AGAIN</button>

@@ -2,16 +2,20 @@
 // missionSuccess vs early-RTB debrief gating, checklist & touch visibility.
 
 import { FlightGameLoop } from './game-loop.js';
-import { CAMPAIGN_SORTIES } from './missions-data.js';
+import { AIRCRAFT_SPECS, CAMPAIGN_SORTIES } from './missions-data.js';
 
-export const APP_VERSION = 'v1.0';
+export const APP_VERSION = 'v1.5';
 const GRADES_KEY = 'red_ceiling_grades_v1';
 const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
 const SORTIE_NEXT_MAP = {
   'sortie-01': 'sortie-02',
   'sortie-02': 'sortie-03',
   'sortie-03': 'sortie-04',
-  'sortie-04': 'free-flight',
+  'sortie-04': 'sortie-05',
+  'sortie-05': 'sortie-06',
+  'sortie-06': 'sortie-07',
+  'sortie-07': 'sortie-08',
+  'sortie-08': 'free-flight',
 };
 
 export class RedCeilingApp {
@@ -31,6 +35,7 @@ export class RedCeilingApp {
       onStateChange: (state, sim) => this.handleStateChange(state, sim),
       onRadio: (callsign, text) => this.showRadio(callsign, text),
       onCameraChange: (mode) => this.updateCameraChip(mode),
+      onAircraftChange: (spec) => this.syncAircraftUI(spec),
       onSettingsApplied: (settings) => this.syncSettingsUI(settings),
       onChecklistTick: (sim) => this.updateChecklistProgress(sim),
       onToggleSettings: () => this.toggleSettings(),
@@ -41,6 +46,7 @@ export class RedCeilingApp {
     globalThis.__RED_CEILING__ = this;
 
     this.renderSortieCards();
+    this.syncAircraftUI(this.game.spec);
     this.bindUI();
     this.handleResize();
     this.updateTouchVisibility();
@@ -94,6 +100,15 @@ export class RedCeilingApp {
     document.getElementById('menu-btn-settings')?.addEventListener('click', () => this.openSettings());
     document.getElementById('menu-mode-easy')?.addEventListener('click', () => this.setFlightMode('EASY'));
     document.getElementById('menu-mode-pro')?.addEventListener('click', () => this.setFlightMode('PRO'));
+    document.querySelectorAll('#aircraft-grid [data-aircraft]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-aircraft');
+        if (id && AIRCRAFT_SPECS[id]) {
+          this.game.setAircraft(id);
+          this.syncAircraftUI(this.game.spec);
+        }
+      });
+    });
 
     document.getElementById('btn-mode-toggle')?.addEventListener('click', () => this.game.toggleFlightMode());
     document.getElementById('btn-cam-toggle')?.addEventListener('click', () => this.game.toggleCamera());
@@ -154,6 +169,19 @@ export class RedCeilingApp {
   setFlightMode(mode) {
     this.game.controls.updateSettings({ flightMode: mode });
     this.game.applySettings();
+  }
+
+  syncAircraftUI(spec) {
+    if (!spec) return;
+    document.querySelectorAll('#aircraft-grid [data-aircraft]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-aircraft') === spec.id);
+    });
+    const code = document.getElementById('badge-code');
+    if (code) code.textContent = spec.code;
+    const name = document.getElementById('badge-name');
+    if (name) name.textContent = spec.name;
+    const role = document.getElementById('badge-spec');
+    if (role) role.textContent = (spec.role || '').toUpperCase();
   }
 
   toggleSettings() {
@@ -404,6 +432,15 @@ export class RedCeilingApp {
     if (title) title.textContent = report.title;
     const detail = document.getElementById('debrief-detail');
     if (detail) detail.textContent = report.detail;
+    const coach = document.getElementById('debrief-coach');
+    if (coach) {
+      if (report.coachTip) {
+        coach.textContent = `COACH: ${report.coachTip}`;
+        coach.classList.remove('hidden');
+      } else {
+        coach.classList.add('hidden');
+      }
+    }
 
     const stats = document.getElementById('debrief-stats');
     if (stats) {

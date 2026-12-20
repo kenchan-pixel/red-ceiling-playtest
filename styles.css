@@ -354,10 +354,14 @@ html, body {
   margin-bottom: 14px;
 }
 
-.mode-switch, .quick-actions {
+.mode-switch, .aircraft-switch, .quick-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.aircraft-switch .seg-btn {
+  padding: 6px 10px;
 }
 
 .label-muted {
@@ -780,10 +784,28 @@ body.touch-ui .touch-legend {
 }
 
 .debrief-detail {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   font-size: 12px;
   color: #cfe3f2;
   line-height: 1.4;
+}
+
+.debrief-coach {
+  margin: 0 0 10px;
+  padding: 6px 9px;
+  border-radius: 4px;
+  border-left: 3px solid var(--accent-amber);
+  background: rgba(255, 184, 77, 0.12);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #ffe3b0;
+}
+
+.debrief-card.crashed .debrief-coach {
+  border-left-color: var(--accent-crimson);
+  background: rgba(255, 71, 87, 0.12);
+  color: #ffd0d5;
 }
 
 .debrief-stats {
@@ -1143,8 +1165,8 @@ body.touch-ui .touch-legend {
     padding: 8px 0 10px;
     margin-bottom: 10px;
   }
-  .mode-switch { width: 100%; }
-  .mode-switch .seg-btn { flex: 1; padding: 8px 8px; min-height: 36px; }
+  .mode-switch, .aircraft-switch { width: 100%; }
+  .mode-switch .seg-btn, .aircraft-switch .seg-btn { flex: 1; padding: 7px 6px; min-height: 34px; }
   .quick-actions { width: 100%; }
   #menu-btn-launch { flex: 1; min-height: 40px; font-size: 13px; }
   #menu-btn-settings { min-height: 40px; }
@@ -1279,7 +1301,9 @@ body.touch-ui .touch-legend {
     padding: 6px 0;
     margin-bottom: 8px;
   }
-  .mode-switch, .quick-actions { width: auto; }
+  .mode-switch, .aircraft-switch, .quick-actions { width: auto; gap: 5px; }
+  .mode-switch .seg-btn, .aircraft-switch .seg-btn { padding: 5px 8px; font-size: 10px; }
+  .quick-actions .btn-primary, .quick-actions .btn-ghost { padding: 6px 10px; font-size: 10.5px; }
   .sortie-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 7px;
@@ -1324,7 +1348,8 @@ body.touch-ui .touch-legend {
   }
   .debrief-overlay { top: calc(40px + env(safe-area-inset-top, 0px)); left: auto; right: max(12px, env(safe-area-inset-right, 0px)); width: min(360px, 60vw); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
   .debrief-title { font-size: 16px; margin: 2px 0 4px; }
-  .debrief-detail { font-size: 11px; margin-bottom: 6px; }
+  .debrief-detail { font-size: 11px; margin-bottom: 5px; }
+  .debrief-coach { font-size: 9.5px; padding: 4px 7px; margin-bottom: 6px; }
   .debrief-stats { grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 6px; }
   .stat-box { padding: 4px 6px; }
   .stat-value { font-size: 11px; }

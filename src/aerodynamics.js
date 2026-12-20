@@ -55,6 +55,7 @@ export class FlightPhysics {
     this.turnEfficiency = 1.0;
     this.stalling = false;
     this.wingVortex = 0;
+    this.wingSweepDeg = spec.wingSweepMinDeg ?? 28;
     this.crosswindX = 0;
     this.simTime = 0;
 
@@ -88,6 +89,7 @@ export class FlightPhysics {
     this.flapsDown = flapsDown;
     this.stalling = false;
     this.gLoad = 1.0;
+    this.wingSweepDeg = this.spec.wingSweepMinDeg ?? 28;
     this.simTime = 0;
     this.updateTelemetry(0);
   }
@@ -120,8 +122,15 @@ export class FlightPhysics {
   step(dt, input, systemsState, groundHeight, launchGraceActive = false) {
     this.simTime += dt;
     const isEasy = input.flightMode !== 'PRO';
+    const perf = systemsState.getPerformanceFactors?.() ?? {
+      thrustScale: 1.0,
+      abAllowed: systemsState.fuelPct > 0,
+      controlScale: 1.0,
+      rollDrift: 0,
+      lockRateScale: 1.0,
+    };
     this.throttle = input.throttle;
-    this.afterburner = input.afterburner && systemsState.fuelPct > 0;
+    this.afterburner = input.afterburner && perf.abAllowed && systemsState.fuelPct > 0;
     this.airbrake = input.airbrake;
 
     const stallSpeedKts = this.flapsDown ? this.spec.flapsStallKts : this.spec.cleanStallKts;
@@ -129,8 +138,18 @@ export class FlightPhysics {
     const iasKts = prevSpeedMs * MS_TO_KTS;
     this.turnEfficiency = this.computeTurnEfficiency(iasKts);
 
+    // Variable-sweep wing interpolation (e.g. IX-24 sweeps 20 deg slow -> 64 deg supersonic).
+    const minSw = this.spec.wingSweepMinDeg ?? 28;
+    const maxSw = this.spec.wingSweepMaxDeg ?? minSw;
+    const targetSweep = maxSw > minSw
+      ? (this.gearDown || this.flapsDown
+          ? minSw
+          : THREE.MathUtils.lerp(minSw, maxSw, THREE.MathUtils.clamp((iasKts - 220) / 260, 0, 1)))
+      : minSw;
+    this.wingSweepDeg = THREE.MathUtils.lerp(this.wingSweepDeg, targetSweep, 1 - Math.exp(-dt * 4.5));
+
     const lowSpeedRatio = Math.max(0, Math.min(1, (iasKts - stallSpeedKts * 0.65) / (stallSpeedKts * 0.9)));
-    const authScale = Math.max(0.24, this.turnEfficiency) * (systemsState.hullPct < 45 ? 0.86 : 1.0);
+    const authScale = Math.max(0.24, this.turnEfficiency) * perf.controlScale * (systemsState.hullPct < 45 ? 0.86 : 1.0);
     const machStiff = iasKts > PHYSICS_CONSTANTS.highSpeedStiffKts
       ? Math.max(0.62, 1.0 - ((iasKts - PHYSICS_CONSTANTS.highSpeedStiffKts) / 190) * 0.35)
       : 1.0;
@@ -139,10 +158,10 @@ export class FlightPhysics {
     const launchAuth = iasKts < 210 ? THREE.MathUtils.lerp(0.46, 1.0, THREE.MathUtils.clamp((iasKts - 135) / 75, 0, 1)) : 1.0;
 
     let targetPitchRate = input.pitch * this.spec.maxPitchRate * authScale * machStiff * launchAuth;
-    let targetRollRate = input.roll * this.spec.maxRollRate * (0.45 + 0.55 * lowSpeedRatio) * machStiff;
+    let targetRollRate = input.roll * this.spec.maxRollRate * (0.45 + 0.55 * lowSpeedRatio) * machStiff + perf.rollDrift;
     let targetYawRate = input.yaw * this.spec.maxYawRate * (0.5 + 0.5 * lowSpeedRatio);
 
-    if (systemsState.hullPct < 50) {
+    if (systemsState.hullPct < 50 && perf.rollDrift === 0) {
       targetRollRate += (50 - systemsState.hullPct) * 0.0045;
     }
 
@@ -212,8 +231,10 @@ export class FlightPhysics {
     this._tmpUp.copy(LOCAL_UP).applyQuaternion(this.quaternion).normalize();
     this._tmpRight.copy(LOCAL_RIGHT).applyQuaternion(this.quaternion).normalize();
 
-    // Thrust calibrated directly to MIL 485 KTS and AB 640 KTS equilibrium (no extra +3.2 overshoot!).
-    const engineHealth = systemsState.fuelPct > 0 ? Math.max(0.50, (systemsState.hullPct / 100) * 0.50 + 0.50) : 0;
+    // Thrust calibrated directly to MIL 485 KTS and AB 640 KTS equilibrium, scaled by engine subsystem health!
+    const engineHealth = systemsState.fuelPct > 0
+      ? Math.max(0.42, ((systemsState.hullPct / 100) * 0.40 + 0.60) * perf.thrustScale)
+      : 0;
     const baseMaxMs = (this.afterburner ? this.spec.abMaxKts : this.spec.milMaxKts) * KTS_TO_MS;
     const power = this.afterburner ? 1.0 : this.throttle;
     let dragCoeff = BASE_DRAG_COEFF;

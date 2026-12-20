@@ -128,7 +128,11 @@ export class MissionController {
     this.enemies = [];
     this.strikeTargets = [];
     this.reconZones = [];
+    this.reconMeshes = [];
+    this.searchlights = [];
     this.escortAssets = [];
+    this.escortMeshes = [];
+    this.searchlightWarnCd = 0;
 
     this.bullets = [];
     this.missiles = [];
@@ -196,25 +200,41 @@ export class MissionController {
   }
 
   clearAll() {
+    for (const m of this.missiles) {
+      if (m.trail) {
+        this.group.remove(m.trail.mesh);
+        m.trail.dispose?.();
+      }
+    }
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
     while (this.group.children.length > 0) {
       const obj = this.group.children.pop();
       obj.traverse?.((child) => {
-        if (child.geometry && !this.sharedGeometries.has(child.geometry)) {
-          child.geometry.dispose();
+        if (child.geometry && !this.sharedGeometries.has(child.geometry) && !disposedGeos.has(child.geometry)) {
+          disposedGeos.add(child.geometry);
+          child.geometry.dispose?.();
         }
-        if (child.material && !this.sharedMaterials.has(child.material)) {
-          child.material.dispose?.();
+        if (child.material) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const mat of mats) {
+            if (mat && !this.sharedMaterials.has(mat) && !disposedMats.has(mat)) {
+              disposedMats.add(mat);
+              mat.dispose?.();
+            }
+          }
         }
       });
-    }
-    for (const m of this.missiles) {
-      m.trail?.dispose?.();
     }
     this.rings = [];
     this.enemies = [];
     this.strikeTargets = [];
     this.reconZones = [];
+    this.reconMeshes = [];
+    this.searchlights = [];
     this.escortAssets = [];
+    this.escortMeshes = [];
+    this.searchlightWarnCd = 0;
     this.bullets = [];
     this.missiles = [];
     this.flares = [];
@@ -271,6 +291,14 @@ export class MissionController {
       const alive = this.strikeTargets.filter((t) => t.alive).length;
       return `Remaining: ${alive} fortified strike targets.`;
     }
+    if (phase.type === 'RECON_HOLD') {
+      const rem = this.reconZones.filter((z) => !z.done).length;
+      return `Remaining: ${rem} recon zones.`;
+    }
+    if (phase.type === 'ESCORT_ASSET') {
+      const alive = this.enemies.filter((e) => e.alive).length;
+      return `Remaining: escort LIFELINE-1 & splash ${alive} raiders.`;
+    }
     return `Remaining: ${phase.label}`;
   }
 
@@ -292,9 +320,184 @@ export class MissionController {
     } else if (phase.type === 'STRIKE_TARGET') {
       this.spawnStrikeTargets(phase.targets ?? []);
     } else if (phase.type === 'RECON_HOLD') {
-      this.reconZones = (phase.zones ?? []).map((z) => ({ ...z, progress: 0, done: false }));
+      this.spawnReconZones(phase.zones ?? []);
+      this.spawnSearchlights(phase.searchlights ?? []);
     } else if (phase.type === 'ESCORT_ASSET') {
-      this.escortAssets = (phase.assets ?? []).map((a) => ({ ...a, hp: 100 }));
+      this.spawnEscortAssets(phase.assets ?? []);
+      this.spawnEnemies(phase.enemies ?? []);
+    }
+  }
+
+  spawnReconZones(defs) {
+    defs.forEach((def) => {
+      const cx = getFjordCenterX(def.z) + THREE.MathUtils.clamp(def.x ?? 0, -180, 180);
+      const radius = def.radius ?? 220;
+      const grp = new THREE.Group();
+      grp.position.set(cx, def.y ?? 130, def.z);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#5effc8',
+        transparent: true,
+        opacity: 0.72,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 3.2, 8, 40), ringMat);
+      ring.rotation.x = Math.PI / 2;
+      grp.add(ring);
+
+      const colMat = new THREE.MeshBasicMaterial({
+        color: '#5effc8',
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.96, radius * 0.96, 220, 28, 1, true), colMat);
+      grp.add(col);
+
+      this.group.add(grp);
+      this.reconMeshes.push(grp);
+      this.reconZones.push({
+        ...def,
+        x: cx,
+        y: def.y ?? 130,
+        radius,
+        holdSec: def.holdSec ?? 3.5,
+        progress: 0,
+        done: false,
+        mesh: grp,
+        ringMat,
+        colMat,
+      });
+    });
+  }
+
+  spawnSearchlights(defs) {
+    defs.forEach((def, idx) => {
+      const sx = getFjordCenterX(def.z) + (def.x ?? 0);
+      const sy = Math.max(12, getTerrainHeight(sx, def.z));
+      const root = new THREE.Group();
+      root.position.set(sx, sy, def.z);
+
+      const steelMat = new THREE.MeshStandardMaterial({ color: '#263340', roughness: 0.6, metalness: 0.4 });
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(16, 22, 16), steelMat);
+      plinth.position.set(0, -1, 0);
+      const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(4, 5, 6, 8), steelMat);
+      lampBase.position.set(0, 13, 0);
+      root.add(plinth, lampBase);
+
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 16, 0);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(6, 5, 8), new THREE.MeshBasicMaterial({ color: '#fff8d4' }));
+      pivot.add(head);
+
+      const beamLen = 520;
+      const beamRadius = 88;
+      const beamGeo = new THREE.ConeGeometry(beamRadius, beamLen, 14, 1, true);
+      // Orient cone from origin outward along -Z (apex at tower lamp, opening outward).
+      beamGeo.translate(0, -beamLen * 0.5, 0);
+      beamGeo.rotateX(Math.PI * 0.5);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#fff2b2',
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      // Tilt beam slightly skyward toward the fjord corridor centerline (cone opens along -Z).
+      beam.rotation.x = 0.34;
+      pivot.add(beam);
+
+      const baseYaw = def.x < 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+      pivot.rotation.y = baseYaw;
+      root.add(pivot);
+      this.group.add(root);
+
+      this.searchlights.push({
+        x: sx,
+        y: sy + 16,
+        z: def.z,
+        speed: def.speed ?? 0.42,
+        phase: idx * 1.4,
+        baseYaw,
+        beamLen,
+        beamRadius,
+        pivot,
+        beam,
+      });
+    });
+  }
+
+  buildEscortTankerMesh() {
+    const root = new THREE.Group();
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#e8f3fb', roughness: 0.4, metalness: 0.18 });
+    const cyanMat = new THREE.MeshStandardMaterial({ color: '#2dffb4', emissive: '#084830', roughness: 0.35, metalness: 0.25 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#1c2b3a', roughness: 0.55, metalness: 0.45 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.05, 24, 12), whiteMat);
+    body.rotation.x = Math.PI / 2;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.75, 5.2, 12), whiteMat);
+    nose.rotation.x = -Math.PI / 2;
+    nose.position.z = -14.6;
+    const tailCone = new THREE.Mesh(new THREE.ConeGeometry(2.05, 6.2, 12), whiteMat);
+    tailCone.rotation.x = Math.PI / 2;
+    tailCone.position.z = 15.1;
+
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(1.98, 2.08, 12, 12), cyanMat);
+    stripe.rotation.x = Math.PI / 2;
+    stripe.position.z = 1.5;
+
+    const cockpit = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.0, 2.8), darkMat);
+    cockpit.position.set(0, 1.35, -10.5);
+
+    // High wing + twin underwing engine nacelles.
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(30, 0.55, 4.4), whiteMat);
+    wing.position.set(0, 1.65, -1.2);
+    const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(28, 0.62, 1.1), cyanMat);
+    wingStripe.position.set(0, 1.68, 0.5);
+
+    for (const sx of [-6.8, 6.8]) {
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.82, 4.8, 10), darkMat);
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(sx, 0.45, -1.8);
+      const nav = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), new THREE.MeshBasicMaterial({ color: '#2dff8a' }));
+      nav.position.set(sx > 0 ? 15.1 : -15.1, 1.7, -1.2);
+      root.add(pod, nav);
+    }
+
+    // T-tail stabilizer.
+    const vTail = new THREE.Mesh(new THREE.BoxGeometry(0.6, 6.2, 3.8), cyanMat);
+    vTail.position.set(0, 4.2, 12.2);
+    const hTail = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.45, 2.6), whiteMat);
+    hTail.position.set(0, 7.1, 12.8);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 8), new THREE.MeshBasicMaterial({ color: '#5effc8' }));
+    beacon.position.set(0, 7.6, 12.8);
+
+    root.add(body, nose, tailCone, stripe, cockpit, wing, wingStripe, vTail, hTail, beacon);
+    return root;
+  }
+
+  spawnEscortAssets(defs) {
+    for (const def of defs) {
+      const mesh = this.buildEscortTankerMesh();
+      mesh.position.set(def.x ?? 0, def.y ?? 460, def.z ?? -1650);
+      this.group.add(mesh);
+      this.escortMeshes.push(mesh);
+      const speedMs = (def.speedKts ?? 220) * KTS_TO_MS;
+      this.escortAssets.push({
+        ...def,
+        callsign: def.callsign ?? 'LIFELINE-1',
+        mesh,
+        targetZ: def.targetZ ?? -8600,
+        speedMs,
+        velocity: new THREE.Vector3(0, 0, -speedMs),
+        maxHp: def.hp ?? 180,
+        hp: def.hp ?? 180,
+        alive: true,
+        trailTimer: 0,
+      });
     }
   }
 
@@ -395,11 +598,74 @@ export class MissionController {
     const redBeaconMat = new THREE.MeshBasicMaterial({ color: '#ff3b4d' });
 
     // Solid armored sea-fort / ridge foundation plinth extending 30m downward (never floats!).
-    const foundation = new THREE.Mesh(new THREE.BoxGeometry(30, 30, 30), concreteMat);
-    foundation.position.set(0, -15, 0);
-    root.add(foundation);
+    // Warships sit cleanly at sea level with a submerged keel instead of a square concrete block.
+    if (kind !== 'NAVAL_FRIGATE') {
+      const foundation = new THREE.Mesh(new THREE.BoxGeometry(30, 30, 30), concreteMat);
+      foundation.position.set(0, -15, 0);
+      root.add(foundation);
+    }
 
     let spinPart = null;
+
+    if (kind === 'NAVAL_FRIGATE') {
+      const hullMat = new THREE.MeshStandardMaterial({ color: '#5c6b78', roughness: 0.62, metalness: 0.42 });
+      const deckMat = new THREE.MeshStandardMaterial({ color: '#384652', roughness: 0.78, metalness: 0.25 });
+      const wakeMat = new THREE.MeshBasicMaterial({
+        color: '#e6f5ff',
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      const keel = new THREE.Mesh(new THREE.BoxGeometry(10.6, 5, 58), hullMat);
+      keel.position.set(0, -2.5, 0);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(11.4, 5.4, 56), hullMat);
+      hull.position.set(0, 2.7, 2);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.5, 56), deckMat);
+      deck.position.set(0, 5.5, 2);
+      const bow = new THREE.Mesh(new THREE.ConeGeometry(7.9, 18, 4), hullMat);
+      bow.rotation.x = -Math.PI / 2;
+      bow.rotation.y = Math.PI / 4;
+      bow.scale.set(1.0, 1.0, 0.48);
+      bow.position.set(0, 2.7, -33.5);
+
+      const bridge1 = new THREE.Mesh(new THREE.BoxGeometry(8.2, 6.2, 16), steelMat);
+      bridge1.position.set(0, 8.6, -4);
+      const bridge2 = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.8, 10), hullMat);
+      bridge2.position.set(0, 14.0, -5);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.2, 9, 6), steelMat);
+      mast.position.set(0, 20.6, -4.5);
+
+      const samBox = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 5.2), accentMat);
+      samBox.position.set(0, 6.8, -19);
+      const turret = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.2, 2.2, 8), concreteMat);
+      turret.position.set(0, 6.6, -24.5);
+      const gunBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 6.5, 6), steelMat);
+      gunBarrel.rotation.x = Math.PI * 0.42;
+      gunBarrel.position.set(0, 7.6, -27.5);
+
+      const helipad = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 11.5), new THREE.MeshBasicMaterial({ color: '#465460' }));
+      helipad.rotation.x = -Math.PI / 2;
+      helipad.position.set(0, 5.82, 22);
+      const hRing = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.1, 18), amberBeaconMat);
+      hRing.rotation.x = -Math.PI / 2;
+      hRing.position.set(0, 5.86, 22);
+
+      const wake = new THREE.Mesh(new THREE.PlaneGeometry(14, 54), wakeMat);
+      wake.rotation.x = -Math.PI / 2;
+      wake.position.set(0, 0.35, 56);
+
+      spinPart = new THREE.Group();
+      spinPart.position.set(0, 25.0, -4.5);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.2, 0.9), concreteMat);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 8), redBeaconMat);
+      beacon.position.set(0, 1.5, 0);
+      spinPart.add(bar, beacon);
+
+      root.add(keel, hull, deck, bow, bridge1, bridge2, mast, samBox, turret, gunBarrel, helipad, hRing, wake, spinPart);
+      return { root, spinPart };
+    }
 
     if (kind === 'RADAR_DOME') {
       const base = new THREE.Mesh(new THREE.CylinderGeometry(14, 16, 8, 8), steelMat);
@@ -615,6 +881,20 @@ export class MissionController {
       if (tgt) {
         const p = tgt.mesh.position;
         return { x: p.x, y: p.y + 18, z: p.z, label: tgt.callsign, color: '#ffb84d' };
+      }
+    }
+    if (phase.type === 'RECON_HOLD') {
+      const z = this.reconZones.find((item) => !item.done);
+      if (z) {
+        const pct = Math.round((z.progress / Math.max(0.1, z.holdSec)) * 100);
+        return { x: z.x, y: z.y + 20, z: z.z, label: `${z.id} ${pct}%`, color: '#5effc8' };
+      }
+    }
+    if (phase.type === 'ESCORT_ASSET') {
+      const a = this.escortAssets.find((item) => item.alive);
+      if (a) {
+        const p = a.mesh.position;
+        return { x: p.x, y: p.y + 18, z: p.z, label: a.callsign, color: '#2dff8a' };
       }
     }
     if (phase.type === 'RUNWAY_RECOVERY') {
@@ -857,15 +1137,51 @@ export class MissionController {
     const p = sim.physics;
     const phase = this.getCurrentPhase();
 
-    // Red Ceiling radar threat detection.
-    if (this.radarCeilingFt && p.altitudeFt > this.radarCeilingFt) {
+    // Red Ceiling + Searchlight radar threat detection (unified so searchlights trigger SAMs and skip decay!).
+    this.searchlightWarnCd = Math.max(0, this.searchlightWarnCd - dt);
+    const aboveCeiling = Boolean(this.radarCeilingFt && p.altitudeFt > this.radarCeilingFt);
+    if (aboveCeiling) {
       const rate = (18 + (p.altitudeFt - this.radarCeilingFt) * 0.08) * sim.spec.radarStealthFactor;
       this.radarAlert = Math.min(100, this.radarAlert + rate * dt);
+    }
+
+    let litBySearchlight = false;
+    if (this.searchlights.length > 0) {
+      const tNow = sim.atmosphere?.time ?? sim.elapsedSec ?? 0;
+      const toP = new THREE.Vector3();
+      const beamQ = new THREE.Quaternion();
+      const axis = new THREE.Vector3();
+      for (const sl of this.searchlights) {
+        sl.pivot.rotation.y = sl.baseYaw + Math.sin(tNow * sl.speed + sl.phase) * 0.72;
+        sl.pivot.updateMatrixWorld(true);
+        toP.set(p.position.x - sl.x, p.position.y - sl.y, p.position.z - sl.z);
+        const d = toP.length();
+        axis.set(0, 0, -1).applyQuaternion(sl.beam.getWorldQuaternion(beamQ)).normalize();
+        const along = toP.dot(axis);
+        if (along > 20 && along < sl.beamLen && p.position.y > sl.y - 40) {
+          // Exact analytical cone radius test matching visible ConeGeometry (+6m wing radius).
+          const perpSq = Math.max(0, d * d - along * along);
+          const coneR = (along / sl.beamLen) * (sl.beamRadius ?? 88) + 6;
+          if (perpSq <= coneR * coneR) {
+            litBySearchlight = true;
+            this.radarAlert = Math.min(100, this.radarAlert + 38 * dt);
+            if (this.searchlightWarnCd <= 0) {
+              this.searchlightWarnCd = 3.2;
+              sim.pushRadio('RWR ALERT', 'Caught in searchlight beam — break away immediately!');
+            }
+          }
+        }
+      }
+    }
+
+    if (aboveCeiling || litBySearchlight) {
       if (this.radarAlert >= 100 && this.samCooldown <= 0) {
         this.spawnEnemySam(p.position);
         this.samCooldown = 8.5;
         this.radarAlert = 62;
-        sim.pushRadio('RWR ALERT', 'RADAR SAM LAUNCH — BREAK LOW AND POP FLARES (X)!');
+        sim.pushRadio('RWR ALERT', litBySearchlight && !aboveCeiling
+          ? 'SEARCHLIGHT SAM LAUNCH — BREAK AWAY AND POP FLARES (X)!'
+          : 'RADAR SAM LAUNCH — BREAK LOW AND POP FLARES (X)!');
       }
     } else {
       this.radarAlert = Math.max(0, this.radarAlert - 22 * dt);
@@ -918,6 +1234,96 @@ export class MissionController {
     this.updateEnemies(dt, sim);
     this.updateStrikeTargets(dt, sim);
 
+    if (phase && phase.type === 'RECON_HOLD') {
+      const altLimitFt = this.radarCeilingFt || 900;
+      for (const z of this.reconZones) {
+        if (z.done) continue;
+        const hDist = Math.hypot(p.position.x - z.x, p.position.z - z.z);
+        if (hDist <= z.radius && p.altitudeFt <= altLimitFt) {
+          z.progress = Math.min(z.holdSec, z.progress + dt);
+          z.ringMat.color.set('#2dff8a');
+          z.colMat.opacity = 0.24;
+          if (z.progress >= z.holdSec) {
+            z.done = true;
+            z.mesh.visible = false;
+            this.ringsCleared += 1;
+            sim.audio?.playReconComplete?.();
+            sim.pushRadio('AWACS HALCYON', `${z.id} recon complete!`);
+          }
+        } else {
+          z.ringMat.color.set('#5effc8');
+          z.colMat.opacity = 0.14;
+        }
+      }
+      if (this.reconZones.length > 0 && this.reconZones.every((z) => z.done)) {
+        this.phaseIndex += 1;
+        sim.pushRadio('BOREALIS TOWER', 'All recon zones photographed! Return to CV-14 Borealis for night trap.');
+        this.startCurrentPhase();
+      }
+    }
+
+    // Escort tanker progression & win/loss check (Sortie 07).
+    if (phase && phase.type === 'ESCORT_ASSET') {
+      let anyAlive = false;
+      let reachedGoal = false;
+      for (const a of this.escortAssets) {
+        if (!a.alive) continue;
+        if (a.hp <= 0) {
+          a.alive = false;
+          a.mesh.visible = false;
+          this.spawnExplosion(a.mesh.position, 2.8);
+          sim.finishEndedState({
+            outcome: 'CRASHED',
+            missionSuccess: false,
+            title: `ESCORT LOST — ${a.callsign} DESTROYED`,
+            detail: `Allied tanker ${a.callsign} was shot down before reaching safe airspace.`,
+            grade: 'MIA',
+            surface: 'ESCORT FAILED',
+            iasKts: Math.round(p.iasKts),
+            sinkRateMs: Number(p.sinkRateMs.toFixed(1)),
+            rollDeg: Number(p.rollDeg.toFixed(1)),
+            altFt: Math.round(p.altitudeFt),
+            gearDown: p.gearDown,
+            fuelPct: Math.round(sim.systems.fuelPct),
+            hullPct: Math.round(sim.systems.hullPct),
+            ringsCleared: this.ringsCleared,
+            kills: this.kills,
+            timeSec: Math.round(sim.elapsedSec),
+            coachTip: 'Prioritize flanking raiders with IR missiles (R) before they close on LIFELINE-1.',
+          });
+          return;
+        }
+        anyAlive = true;
+        a.mesh.position.z -= a.speedMs * dt;
+        a.trailTimer += dt;
+        if (a.trailTimer >= 0.14) {
+          a.trailTimer = 0;
+          this.spawnSmokePuff(a.mesh.position.clone().add(new THREE.Vector3(-6.8, 0.3, 4)), '#d8f0ff', 1.6, 2.0);
+          this.spawnSmokePuff(a.mesh.position.clone().add(new THREE.Vector3(6.8, 0.3, 4)), '#d8f0ff', 1.6, 2.0);
+        }
+        if (a.mesh.position.z <= a.targetZ) reachedGoal = true;
+      }
+      const allRaidersDown = this.enemies.length > 0 && this.enemies.every((e) => !e.alive);
+      if (anyAlive && (reachedGoal || allRaidersDown)) {
+        for (const a of this.escortAssets) {
+          a.safe = true;
+          a.alive = false;
+          if (a.mesh) a.mesh.visible = false;
+        }
+        if (reachedGoal && !allRaidersDown) {
+          for (const e of this.enemies) {
+            e.alive = false;
+            if (e.mesh?.root) e.mesh.root.visible = false;
+          }
+          sim.pushRadio('LIFELINE-1', 'Reached safe airspace — raiders breaking off! Recover at Boreal Base or CV-14.');
+        } else {
+          sim.pushRadio('LIFELINE-1', 'Bandits clear — thanks for the escort! Recover at Boreal Base or CV-14.');
+        }
+        this.phaseIndex += 1;
+        this.startCurrentPhase();
+      }
+    }
+
     // Separate target selection (auto-lock in view or manual T/LOCK) vs IR seeker lock acquisition.
     this.updateTargetSelection(sim);
     if (this.selectedTarget && this.selectedTarget.alive) {
@@ -926,8 +1332,9 @@ export class MissionController {
       const dist = toTgt.length();
       p.getForwardVector(this._tmpFwd);
       const dot = toTgt.normalize().dot(this._tmpFwd);
+      const lockScale = sim.systems.getPerformanceFactors?.().lockRateScale ?? 1.0;
       if (dot > 0.86 && dist < 3800 && this.hasTerrainLineOfSight(p.position, tgtPos)) {
-        this.lockProgress = Math.min(1.0, this.lockProgress + dt * 1.45);
+        this.lockProgress = Math.min(1.0, this.lockProgress + dt * 1.45 * lockScale);
       } else {
         this.lockProgress = Math.max(0.0, this.lockProgress - dt * 0.9);
       }
@@ -943,14 +1350,23 @@ export class MissionController {
       if (next && next.type === 'AIR_INTERCEPT') {
         sim.pushRadio('AWACS HALCYON', 'Splash confirmed! Second hostile flight incoming — stay sharp.');
       } else if (next && next.type === 'RUNWAY_RECOVERY') {
-        sim.pushRadio('BOREALIS TOWER', 'Airspace clear! Return to CV-14 Borealis or Boreal Airbase for recovery.');
+        sim.pushRadio('BOREALIS TOWER', next.requiredSite === 'carrier'
+          ? 'Airspace clear! Return to CV-14 Borealis. Gear and hook down — catch a wire.'
+          : 'Airspace clear! Return to CV-14 Borealis or Boreal Airbase for recovery.');
       }
       this.startCurrentPhase();
     }
 
     if (phase && phase.type === 'STRIKE_TARGET' && this.strikeTargets.every((t) => !t.alive)) {
       this.phaseIndex += 1;
-      sim.pushRadio('AWACS HALCYON', 'All fortified targets neutralized! Egress north to Boreal Airbase or return to CV-14.');
+      const next = this.getCurrentPhase();
+      if (next?.type === 'AIR_INTERCEPT') {
+        sim.pushRadio('AWACS HALCYON', 'All radar & SAM sites down! Hostile interceptors scrambling ahead — clear them!');
+      } else if (next?.requiredSite === 'carrier') {
+        sim.pushRadio('AWACS HALCYON', 'All strike targets neutralized! Return south to CV-14 Borealis for carrier arrestment.');
+      } else {
+        sim.pushRadio('AWACS HALCYON', 'All fortified targets neutralized! Egress north to Boreal Airbase or return to CV-14.');
+      }
       this.startCurrentPhase();
     }
 
@@ -964,11 +1380,12 @@ export class MissionController {
       if (t.spinPart) {
         t.spinPart.rotation.y += dt * (t.kind === 'RADAR_DOME' ? 1.5 : 0.6);
       }
-      if (t.kind === 'SAM_BATTERY') {
+      if (t.kind === 'SAM_BATTERY' || t.kind === 'NAVAL_FRIGATE') {
         t.samCooldown -= dt;
         const dist = t.mesh.position.distanceTo(playerPos);
-        if (t.samCooldown <= 0 && dist < 4400 && playerPos.y > t.mesh.position.y + 45) {
-          const origin = t.mesh.position.clone().add(new THREE.Vector3(0, 14, 0));
+        const minAlt = t.kind === 'NAVAL_FRIGATE' ? 22 : t.mesh.position.y + 45;
+        if (t.samCooldown <= 0 && dist < 4400 && playerPos.y > minAlt) {
+          const origin = t.mesh.position.clone().add(new THREE.Vector3(0, t.kind === 'NAVAL_FRIGATE' ? 12 : 14, t.kind === 'NAVAL_FRIGATE' ? -18 : 0));
           if (this.hasTerrainLineOfSight(origin, playerPos)) {
             this.spawnSamFromOrigin(origin, playerPos);
             this.spawnSmokePuff(origin, '#dfe8f0', 3.4, 2.8);
@@ -984,15 +1401,27 @@ export class MissionController {
 
   updateEnemies(dt, sim) {
     const playerPos = sim.physics.position;
+    const escort = this.escortAssets.find((a) => a.alive) ?? null;
 
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       const pos = enemy.mesh.root.position;
       const fwd = this._tmpFwd.copy(enemy.velocity).normalize();
 
-      const toPlayer = this._tmpV1.copy(playerPos).sub(pos);
-      const dist = Math.max(1, toPlayer.length());
-      const desired = toPlayer.normalize();
+      let targetPos = playerPos;
+      let targetingEscort = false;
+      if (escort) {
+        const dPlayer = pos.distanceTo(playerPos);
+        const dEscort = pos.distanceTo(escort.mesh.position);
+        if (dEscort < 2600 && dPlayer >= dEscort * 0.85) {
+          targetPos = escort.mesh.position;
+          targetingEscort = true;
+        }
+      }
+
+      const toTarget = this._tmpV1.copy(targetPos).sub(pos);
+      const dist = Math.max(1, toTarget.length());
+      const desired = toTarget.normalize();
 
       if (enemy.personality === 'PATROL' && dist < 520) {
         desired.set(-fwd.z, 0.08, fwd.x).normalize();
@@ -1035,7 +1464,7 @@ export class MissionController {
 
       enemy.fireCooldown -= dt;
       enemy.missileCooldown -= dt;
-      const aimDot = blended.dot(playerPos.clone().sub(pos).normalize());
+      const aimDot = blended.dot(targetPos.clone().sub(pos).normalize());
       if (aimDot > 0.90 && dist < 1100 && enemy.fireCooldown <= 0) {
         enemy.fireCooldown = enemy.personality === 'ACE' ? 0.55 : 0.95;
         const bMesh = new THREE.Mesh(this.sharedAssets.bulletGeo, this.sharedAssets.enemyBulletMat);
@@ -1064,7 +1493,8 @@ export class MissionController {
           turnRate: 2.1,
           life: 8.0,
           fromPlayer: false,
-          targetPlayer: true,
+          targetPlayer: !targetingEscort,
+          targetEscort: targetingEscort ? escort : null,
           decoyedFlare: null,
           decoyed: false,
           smokeTimer: 0,
@@ -1104,7 +1534,8 @@ export class MissionController {
         if (!remove) {
           for (const t of this.strikeTargets) {
             if (!t.alive) continue;
-            if (b.mesh.position.distanceTo(t.mesh.position) < 26) {
+            const hitR = t.kind === 'NAVAL_FRIGATE' ? 38 : 26;
+            if (b.mesh.position.distanceTo(t.mesh.position) < hitR) {
               t.hp -= 26;
               this.spawnExplosion(b.mesh.position, 0.45);
               remove = true;
@@ -1119,6 +1550,16 @@ export class MissionController {
           sim.cameraRig.addShake(0.45);
           this.spawnExplosion(b.mesh.position, 0.4);
           remove = true;
+        } else {
+          for (const a of this.escortAssets) {
+            if (!a.alive) continue;
+            if (b.mesh.position.distanceTo(a.mesh.position) < 24) {
+              a.hp = Math.max(0, a.hp - 10);
+              this.spawnExplosion(b.mesh.position, 0.5);
+              remove = true;
+              break;
+            }
+          }
         }
       }
 
@@ -1165,6 +1606,8 @@ export class MissionController {
             this.missileInbound = true;
           }
         }
+      } else if (m.targetEscort && m.targetEscort.alive) {
+        targetPos = m.targetEscort.mesh.position;
       }
 
       const dir = m.velocity.clone().normalize();
@@ -1210,7 +1653,8 @@ export class MissionController {
         if (!remove) {
           for (const t of this.strikeTargets) {
             if (!t.alive) continue;
-            if (m.mesh.position.distanceTo(t.mesh.position) < 34) {
+            const hitR = t.kind === 'NAVAL_FRIGATE' ? 44 : 34;
+            if (m.mesh.position.distanceTo(t.mesh.position) < hitR) {
               t.hp -= 125;
               this.spawnExplosion(t.mesh.position, 1.6);
               remove = true;
@@ -1227,6 +1671,17 @@ export class MissionController {
           this.spawnExplosion(p.position, 1.1);
           sim.audio.playExplosion();
           remove = true;
+        } else {
+          for (const a of this.escortAssets) {
+            if (!a.alive) continue;
+            if (m.mesh.position.distanceTo(a.mesh.position) < 30) {
+              a.hp = Math.max(0, a.hp - 32);
+              this.spawnExplosion(a.mesh.position, 1.3);
+              sim.audio.playExplosion();
+              remove = true;
+              break;
+            }
+          }
         }
       }
 
@@ -1269,6 +1724,12 @@ export class MissionController {
     }
     sim.audio.playExplosion();
     sim.pushRadio('SKUA-1', `Target destroyed: ${target.callsign}.`);
+    const phase = this.getCurrentPhase();
+    if (target.kind === 'RADAR_DOME' && phase?.raiseCeilingPerRadarFt && this.radarCeilingFt) {
+      this.radarCeilingFt += phase.raiseCeilingPerRadarFt;
+      sim.audio?.playCeilingRaise?.();
+      sim.pushRadio('AWACS HALCYON', `Radar tower down! Red Ceiling raised to ${this.radarCeilingFt} FT!`);
+    }
     this.autoSelectTarget();
   }
 

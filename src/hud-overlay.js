@@ -421,7 +421,9 @@ export class HudOverlay {
 
   drawTargetsAndWaypoints(ctx, w, h, layout, sim) {
     const phase = sim.mission.getCurrentPhase();
-    const wp = phase && phase.type !== 'AIR_INTERCEPT' && phase.type !== 'STRIKE_TARGET' ? sim.mission.getActiveWaypoint(sim.physics.position) : null;
+    const wp = phase && phase.type !== 'AIR_INTERCEPT' && phase.type !== 'STRIKE_TARGET' && phase.type !== 'ESCORT_ASSET' && phase.type !== 'RECON_HOLD'
+      ? sim.mission.getActiveWaypoint(sim.physics.position)
+      : null;
     if (wp) {
       const wpPos = new THREE.Vector3(wp.x, wp.y, wp.z);
       const scr = this.projectToScreen(wpPos, sim.camera);
@@ -541,6 +543,51 @@ export class HudOverlay {
         }
       } else {
         this.drawEdgeArrow(ctx, w, h, scr, '#ffb84d', isSelected ? tgt.callsign : null);
+      }
+    }
+
+    for (const a of (sim.mission.escortAssets ?? [])) {
+      if (!a.alive || !a.mesh) continue;
+      const aPos = a.mesh.position;
+      const distM = aPos.distanceTo(sim.physics.position);
+      const scr = this.projectToScreen(new THREE.Vector3(aPos.x, aPos.y + 8, aPos.z), sim.camera);
+      if (scr.inFront && scr.x > 0 && scr.x < w && scr.y > 0 && scr.y < h) {
+        const box = 20;
+        ctx.strokeStyle = '#2dff8a';
+        ctx.lineWidth = 2.0;
+        ctx.strokeRect(scr.x - box, scr.y - box, box * 2, box * 2);
+        const hpRatio = THREE.MathUtils.clamp((a.hp ?? 0) / Math.max(1, a.maxHp ?? 180), 0, 1);
+        ctx.fillStyle = 'rgba(10,16,24,0.75)';
+        ctx.fillRect(scr.x - box, scr.y + box + 3, box * 2, 4);
+        ctx.fillStyle = hpRatio > 0.45 ? '#2dff8a' : '#ff4757';
+        ctx.fillRect(scr.x - box, scr.y + box + 3, box * 2 * hpRatio, 4);
+        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.fillStyle = '#2dff8a';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${a.callsign} ${(distM / 1000).toFixed(1)}KM`, scr.x, scr.y - box - 6);
+      } else {
+        this.drawEdgeArrow(ctx, w, h, scr, '#2dff8a', `${a.callsign} ${(distM / 1000).toFixed(1)}KM`);
+      }
+    }
+
+    for (const z of (sim.mission.reconZones ?? [])) {
+      if (z.done) continue;
+      const zPos = new THREE.Vector3(z.x, z.y + 12, z.z);
+      const distM = zPos.distanceTo(sim.physics.position);
+      const scr = this.projectToScreen(zPos, sim.camera);
+      const pct = THREE.MathUtils.clamp(z.progress / Math.max(0.1, z.holdSec), 0, 1);
+      if (scr.inFront && scr.x > 0 && scr.x < w && scr.y > 0 && scr.y < h) {
+        ctx.font = 'bold 10px Consolas, monospace';
+        ctx.fillStyle = pct > 0 ? '#2dff8a' : '#5effc8';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${z.id} ${Math.round(pct * 100)}% · ${(distM / 1000).toFixed(1)}KM`, scr.x, scr.y - 12);
+        const bw = 46;
+        ctx.fillStyle = 'rgba(6,16,24,0.78)';
+        ctx.fillRect(scr.x - bw / 2, scr.y - 6, bw, 5);
+        ctx.fillStyle = pct > 0 ? '#2dff8a' : '#5effc8';
+        ctx.fillRect(scr.x - bw / 2, scr.y - 6, bw * pct, 5);
+      } else if (sim.mission.reconZones.find((r) => !r.done) === z) {
+        this.drawEdgeArrow(ctx, w, h, scr, '#5effc8', `${z.id} ${(distM / 1000).toFixed(1)}KM`);
       }
     }
   }
@@ -832,7 +879,9 @@ export class HudOverlay {
 
     if (sim.warnings.missileInbound) warnings.push({ text: 'MISSILE INBOUND — FLARE (X)', color: '#ff3b4d' });
     if (sim.warnings.stall) warnings.push({ text: 'STALL — NOSE DOWN / THROTTLE UP', color: '#ff4757' });
-    if (sim.warnings.redCeiling) warnings.push({ text: 'RED CEILING 900 FT EXCEEDED — DESCEND', color: '#ff4757' });
+    if (sim.warnings.redCeiling) warnings.push({ text: `RED CEILING ${sim.mission.radarCeilingFt ?? 900} FT EXCEEDED — DESCEND`, color: '#ff4757' });
+    if (sim.systems.subsystems?.engine < 40) warnings.push({ text: 'ENGINE DMG — AB INOP', color: '#ff4757' });
+    if (sim.systems.fuelLeakRate > 0.05) warnings.push({ text: 'FUEL LEAK — DIVERT / RTB', color: '#ff4757' });
     if (nearEdge) warnings.push({ text: 'BOUNDARY — RETURN TO COMBAT AREA', color: '#ffb84d' });
     if (sim.systems.overG) warnings.push({ text: `OVER-G (${sim.physics.gLoad.toFixed(1)}G)`, color: '#ffb84d' });
     if (sim.warnings.lowAlt) warnings.push({ text: 'LOW ALT — PULL UP', color: '#ffb84d' });
@@ -910,13 +959,20 @@ export class HudOverlay {
       ctx.textAlign = 'right';
       ctx.fillStyle = '#eaf6ff';
       ctx.fillText(`G${String(s.ammoGun).padStart(3, '0')} M${s.ammoMissile} F${s.ammoFlare}`, px + panelW - 8, py + 16);
-      ctx.fillStyle = sim.physicsMode === 'PRO' ? '#ffb84d' : '#5effc8';
-      ctx.fillText(`${sim.physicsMode} · GT${sim.mission.ringsCleared} K${sim.mission.kills}`, px + panelW - 8, py + 33);
+      const subs = s.subsystems ?? { engine: 100, control: 100, fuelSys: 100, radar: 100 };
+      const worstVal = Math.min(subs.engine, subs.control, subs.fuelSys, subs.radar);
+      if (worstVal < 70) {
+        ctx.fillStyle = worstVal < 40 ? '#ff4757' : '#ffb84d';
+        ctx.fillText(`SYS WARN ${Math.round(worstVal)}%`, px + panelW - 8, py + 33);
+      } else {
+        ctx.fillStyle = sim.physicsMode === 'PRO' ? '#ffb84d' : '#5effc8';
+        ctx.fillText(`${sim.physicsMode} · GT${sim.mission.ringsCleared} K${sim.mission.kills}`, px + panelW - 8, py + 33);
+      }
       return;
     }
 
-    // Full desktop wide lit avionics console (panelW = 540, comfortably clear).
-    const panelW = Math.min(540, w - 32);
+    // Full desktop wide lit avionics console (panelW = 608, comfortably clear with 4 subsystem dots).
+    const panelW = Math.min(608, w - 32);
     const panelH = 66;
     const px = (w - panelW) / 2;
     const py = h - panelH - 10;
@@ -928,7 +984,7 @@ export class HudOverlay {
     ctx.strokeRect(px, py, panelW, panelH);
 
     // Mini illuminated attitude ball.
-    const bx = px + 38;
+    const bx = px + 36;
     const by = py + panelH / 2;
     ctx.save();
     ctx.beginPath();
@@ -957,15 +1013,15 @@ export class HudOverlay {
     ctx.moveTo(bx - 10, by); ctx.lineTo(bx + 10, by);
     ctx.stroke();
 
-    const bx1 = px + 78;
+    const bx1 = px + 74;
     const fd = s.getFuelDecision?.(p, sim.mission.getCurrentPhase()?.requiredSite ?? null);
     ctx.textAlign = 'left';
     ctx.font = 'bold 10px Consolas, monospace';
     ctx.fillStyle = s.bingoFuel || fd?.level === 'crit' ? '#ff4757' : fd?.level === 'warn' ? '#ffb84d' : '#5effc8';
     ctx.fillText(`FUEL ${Math.round(s.fuelPct)}% · ${fd ? `${fd.siteLabel} ${fd.distKm.toFixed(1)}K` : ''}`, bx1, py + 18);
     ctx.strokeStyle = 'rgba(94,255,200,0.45)';
-    ctx.strokeRect(bx1, py + 23, 114, 8);
-    ctx.fillRect(bx1 + 1, py + 24, 112 * (s.fuelPct / 100), 6);
+    ctx.strokeRect(bx1, py + 23, 110, 8);
+    ctx.fillRect(bx1 + 1, py + 24, 108 * (s.fuelPct / 100), 6);
 
     ctx.font = 'bold 9px Consolas, monospace';
     ctx.fillStyle = fd?.level === 'crit' ? '#ff6b78' : fd?.level === 'warn' ? '#ffb84d' : '#9eead6';
@@ -975,10 +1031,10 @@ export class HudOverlay {
     ctx.fillStyle = s.hullPct < 45 ? '#ff4757' : '#4db8ff';
     ctx.fillText(`HULL ${Math.round(s.hullPct)}%`, bx1, py + 53);
     ctx.strokeStyle = 'rgba(77,184,255,0.45)';
-    ctx.strokeRect(bx1, py + 56, 114, 6);
-    ctx.fillRect(bx1 + 1, py + 57, 112 * (s.hullPct / 100), 4);
+    ctx.strokeRect(bx1, py + 56, 110, 6);
+    ctx.fillRect(bx1 + 1, py + 57, 108 * (s.hullPct / 100), 4);
 
-    const lx = px + 206;
+    const lx = px + 198;
     ctx.font = 'bold 10px Consolas, monospace';
     ctx.fillStyle = '#9db7cc';
     ctx.fillText('GEAR', lx, py + 21);
@@ -994,21 +1050,43 @@ export class HudOverlay {
       ctx.fillText(lbl, gx, gy + 3.5);
     });
 
-    const fx = lx + 82;
+    const fx = lx + 78;
     const drawLamp = (label, active, activeCol, xOff, yOff) => {
       ctx.fillStyle = active ? activeCol : 'rgba(22,36,48,0.85)';
-      ctx.fillRect(fx + xOff, py + yOff, 46, 17);
+      ctx.fillRect(fx + xOff, py + yOff, 44, 17);
       ctx.fillStyle = active ? '#07121a' : '#587085';
       ctx.font = 'bold 10px Consolas, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(label, fx + xOff + 23, py + yOff + 12);
+      ctx.fillText(label, fx + xOff + 22, py + yOff + 12);
     };
     drawLamp('FLAP', p.flapsDown, '#ffb84d', 0, 12);
-    drawLamp('HOOK', p.hookDown, '#ffb84d', 52, 12);
+    drawLamp('HOOK', p.hookDown, '#ffb84d', 50, 12);
     drawLamp('BRK', p.airbrake, '#ff6b6b', 0, 35);
-    drawLamp('AB', p.afterburner, '#5effc8', 52, 35);
+    drawLamp('AB', p.afterburner, '#5effc8', 50, 35);
 
-    const wx = px + panelW - 134;
+    // Compact 4-subsystem status dot column (ENG / CTL / TNK / RDR).
+    const sx = fx + 108;
+    const subs = s.subsystems ?? { engine: 100, control: 100, fuelSys: 100, radar: 100 };
+    const subRows = [
+      ['ENG', subs.engine],
+      ['CTL', subs.control],
+      ['TNK', subs.fuelSys],
+      ['RDR', subs.radar],
+    ];
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 9px Consolas, monospace';
+    subRows.forEach(([lbl, val], i) => {
+      const sy = py + 16 + i * 13;
+      const col = val >= 70 ? '#2dff8a' : val >= 40 ? '#ffb84d' : '#ff4757';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(sx + 4, sy - 3, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = val >= 70 ? '#a8c6dc' : col;
+      ctx.fillText(lbl, sx + 12, sy);
+    });
+
+    const wx = sx + 54;
     ctx.textAlign = 'left';
     ctx.font = 'bold 11px Consolas, monospace';
     ctx.fillStyle = '#eaf6ff';

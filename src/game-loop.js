@@ -92,7 +92,53 @@ export class FlightGameLoop {
   }
 
   getGroundHeight(x, z) {
-    return this.landing.getActiveGroundInfo(x, z).height;
+    return this.landing.getActiveGroundInfo(x, z, this.terrain.getLiveDeckY(z)).height;
+  }
+
+  setAircraft(aircraftId) {
+    const nextSpec = AIRCRAFT_SPECS[aircraftId];
+    if (!nextSpec || nextSpec.id === this.spec.id) return false;
+    this.spec = nextSpec;
+    this.physics.spec = nextSpec;
+    this.physics.wingSweepDeg = nextSpec.wingSweepMinDeg ?? 28;
+    this.systems.spec = nextSpec;
+    if (this.state === 'MENU' || this.state === 'DECK_READY') {
+      this.systems.ammoGun = nextSpec.ammoGun;
+      this.systems.ammoMissile = nextSpec.ammoMissile;
+      this.systems.ammoFlare = nextSpec.ammoFlare;
+    }
+
+    if (this.playerMesh?.root) {
+      this.scene.remove(this.playerMesh.root);
+      const geos = new Set();
+      const mats = new Set();
+      const texs = new Set();
+      this.playerMesh.root.traverse?.((child) => {
+        if (child.geometry && !geos.has(child.geometry)) {
+          geos.add(child.geometry);
+          child.geometry.dispose?.();
+        }
+        if (child.material) {
+          const list = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of list) {
+            if (m && !mats.has(m)) {
+              mats.add(m);
+              if (m.map && !texs.has(m.map)) {
+                texs.add(m.map);
+                m.map.dispose?.();
+              }
+              m.dispose?.();
+            }
+          }
+        }
+      });
+    }
+    this.playerMesh = createPlayerAircraftMesh(this.spec);
+    this.scene.add(this.playerMesh.root);
+    this.syncPlayerMesh();
+    this.cameraRig.update(this.fixedDt, this, true);
+    this.hooks.onAircraftChange?.(this.spec);
+    return true;
   }
 
   applySettings() {
@@ -190,10 +236,16 @@ export class FlightGameLoop {
       });
       this.landing.recordPrevPos(this.physics.position);
       this.controls.resetFlightInputs(0.76, false);
+      this.physics.throttle = 0.76;
+      this.physics.afterburner = false;
+      this.physics.airbrake = false;
       this.state = startImmediately ? 'FLYING' : 'MENU';
     } else {
       this.landing.prepareDeckLaunch(this.physics);
       this.controls.resetFlightInputs(0.45, false);
+      this.physics.throttle = 0.45;
+      this.physics.afterburner = false;
+      this.physics.airbrake = false;
       this.state = startImmediately ? 'DECK_READY' : 'MENU';
     }
 
@@ -314,6 +366,9 @@ export class FlightGameLoop {
       ringsCleared: this.mission.ringsCleared,
       kills: this.mission.kills,
       timeSec: Math.round(this.elapsedSec),
+      coachTip: this.systems.hitCause === 'STRUCTURAL OVER-G'
+        ? 'Ease stick pull below 8.8 G — manage corner speed (310–370 KTS) to prevent airframe fatigue.'
+        : 'Stay below the radar ceiling, pop flares (X) on missile lock, and break hard across threat bearing.',
     };
     this.finishEndedState(report);
   }
@@ -331,9 +386,14 @@ export class FlightGameLoop {
         this.togglePause();
       }
       this.controls.clearActions();
+      if (this.state !== 'MENU') return;
       this.atmosphere.update(dt, this.camera.position);
       this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission.forceRedCeilingGlow, Boolean(this.controls.settings.landingGuide));
       if (this.state === 'MENU') {
+        if (this.currentSortie.startMode !== 'AIRBORNE') {
+          this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
+          this.playerMesh.root.position.y = this.physics.position.y;
+        }
         this.cameraRig.orbitAngle += dt * 0.08;
         const deck = getCarrierDeckInfo();
         this.camera.position.set(
@@ -377,6 +437,7 @@ export class FlightGameLoop {
     const fireOrCat = this.controls.consumeAction('fireOrCatapult');
 
     if (this.state === 'DECK_READY') {
+      this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
       this.physics.throttle = input.throttle;
       this.physics.afterburner = input.afterburner;
       this.physics.airbrake = input.airbrake;
@@ -399,7 +460,7 @@ export class FlightGameLoop {
         const steamPos = this.physics.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.4, -1.6, 2.2));
         this.mission.spawnSmokePuff(steamPos, '#eef6ff', 1.9, 1.35);
       }
-      const departed = this.landing.stepCatapultRoll(dt, this.physics, this.controls);
+      const departed = this.landing.stepCatapultRoll(dt, this.physics, this.controls, this.terrain.getLiveDeckY(this.physics.position.z));
       this.mission.updateEffects(dt);
       if (departed) {
         this.state = 'FLYING';
@@ -438,6 +499,7 @@ export class FlightGameLoop {
       }
 
       this.mission.update(dt, this, true);
+      if (this.state !== 'FLYING') return;
 
       // C2 fix: zero hull integrity ALWAYS destroys the aircraft immediately!
       if (this.systems.hullPct <= 0) {
@@ -454,31 +516,45 @@ export class FlightGameLoop {
         ringsCleared: this.mission.ringsCleared,
         kills: this.mission.kills,
         elapsedSec: this.elapsedSec,
-      });
+      }, this.terrain.getLiveDeckY(this.physics.position.z));
       if (contact) {
-        // C1 & H4 fix: separate landingSuccess from missionSuccess + enforce required carrier wire trap!
-        if (contact.outcome === 'LANDED') {
-          const activePhase = this.mission.getCurrentPhase();
-          if (!this.mission.isReadyForRecovery()) {
-            contact.missionSuccess = false;
-            contact.title = 'SORTIE ABORTED — EARLY RTB';
-            contact.grade = 'INC';
-            contact.detail = `Safe recovery at ${contact.surface}, but mission incomplete. ${this.mission.getRemainingObjectivesText()}`;
-          } else if (activePhase?.requiredSite === 'carrier' && contact.surface !== 'CV-14 BOREALIS') {
-            contact.missionSuccess = false;
-            contact.title = 'WRONG RECOVERY SITE';
-            contact.grade = 'INC';
-            contact.detail = `Safe landing at ${contact.surface}, but orders require CV-14 Borealis carrier trap.`;
-          } else if (activePhase?.requireWire && contact.wire === null) {
-            contact.missionSuccess = false;
-            contact.title = 'MISSED WIRES — BOLTER';
-            contact.grade = 'INC';
-            contact.detail = `Safe deck rollout at ${contact.surface}, but no arresting wire engaged (center ±17.5m).`;
+        if (contact.outcome === 'BOLTER') {
+          this.state = 'FLYING';
+          this.spawnBolterSmoke(this.physics.position);
+          this.audio.playBolter();
+          this.pushRadio('LSO PADDLES', 'BOLTER! BOLTER! Full power — climb & re-enter carrier pattern!');
+          this.cameraRig.addShake(0.45);
+        } else {
+          // C1 & H4 fix: separate landingSuccess from missionSuccess + enforce required carrier wire trap!
+          if (contact.outcome === 'LANDED') {
+            const activePhase = this.mission.getCurrentPhase();
+            if (!this.mission.isReadyForRecovery()) {
+              contact.missionSuccess = false;
+              contact.title = 'SORTIE ABORTED — EARLY RTB';
+              contact.grade = 'INC';
+              contact.detail = `Safe recovery at ${contact.surface}, but mission incomplete. ${this.mission.getRemainingObjectivesText()}`;
+              contact.coachTip = 'Complete all active sortie objectives before recovering, or divert only when fuel requires.';
+            } else if (activePhase?.requiredSite === 'carrier' && contact.surface !== 'CV-14 BOREALIS') {
+              contact.missionSuccess = false;
+              contact.title = 'WRONG RECOVERY SITE';
+              contact.grade = 'INC';
+              contact.detail = `Safe landing at ${contact.surface}, but orders require CV-14 Borealis carrier trap.`;
+              contact.coachTip = 'Follow ICLS guidance south to CV-14 Borealis for the mandatory carrier wire trap.';
+            } else if (activePhase?.requireWire && contact.wire === null) {
+              contact.missionSuccess = false;
+              contact.title = 'MISSED WIRES — BOLTER';
+              contact.grade = 'INC';
+              contact.detail = `Safe deck rollout at ${contact.surface}, but no arresting wire engaged (center ±17.5m).`;
+              contact.coachTip = 'Touch down on centerline (±17.5m) with >= 72% power ready to execute a bolter go-around.';
+            }
           }
+          this.finishEndedState(contact);
         }
-        this.finishEndedState(contact);
       }
     } else if (this.state === 'LANDED' || this.state === 'CRASHED') {
+      if (this.state === 'LANDED' && this.lastOutcome?.surface === 'CV-14 BOREALIS') {
+        this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
+      }
       this.mission.updateEffects(dt);
       if (this.state === 'CRASHED' && Math.random() < 0.25) {
         this.mission.spawnSmokePuff(
@@ -498,6 +574,17 @@ export class FlightGameLoop {
     this.audio.updateContinuous(this.state, this.physics, this.warnings);
   }
 
+  spawnBolterSmoke(pos) {
+    for (let i = 0; i < 4; i++) {
+      this.mission.spawnSmokePuff(
+        pos.clone().add(new THREE.Vector3((i - 1.5) * 1.4, -1.6, 1.5 + i * 0.8)),
+        '#eef5fa',
+        2.1,
+        1.5,
+      );
+    }
+  }
+
   syncPlayerMesh(input = { pitch: 0, roll: 0 }) {
     this.playerMesh.root.position.copy(this.physics.position);
     this.playerMesh.root.quaternion.copy(this.physics.quaternion);
@@ -514,6 +601,7 @@ export class FlightGameLoop {
       hookDown: this.physics.hookDown,
       airbrake: this.physics.airbrake,
       wingVortex: this.physics.wingVortex,
+      wingSweepDeg: this.physics.wingSweepDeg,
       ammoMissile: this.systems.ammoMissile,
       radarAltFt: this.physics.radarAltFt,
     }, this.fixedDt);
@@ -632,6 +720,9 @@ export class FlightGameLoop {
       this.physics.gLoad = 4.8;
       this.systems.fuelPct = 54;
       this.systems.hullPct = 92;
+      this.systems.subsystems.fuelSys = 62;
+      this.systems.subsystems.engine = 82;
+      this.systems.fuelLeakRate = 0.08;
       this.atmosphere.time = 2.0;
 
       const radar = this.mission.strikeTargets[0];
@@ -642,7 +733,7 @@ export class FlightGameLoop {
         this.mission.lockProgress = 1.0;
         this.mission.seekerLocked = true;
         const rTop = radar.mesh.position.clone().add(new THREE.Vector3(0, 18, 0));
-        const blastPos = radar.mesh.position.clone().add(new THREE.Vector3(10, 21, 5));
+        const blastPos = radar.mesh.position.clone().add(new THREE.Vector3(15, 16, 6));
         this.mission.spawnExplosion(blastPos, 1.55);
         this.mission.spawnSmokePuff(blastPos.clone().add(new THREE.Vector3(2, 13, -2)), '#2e2934', 6.2, 4.4);
 
@@ -752,6 +843,7 @@ export class FlightGameLoop {
       this.systems.hullPct = 86;
       this.elapsedSec = 164;
 
+      this.terrain.resetDeckMotion();
       const deck = getCarrierDeckInfo();
       // Place hook tip exactly on Wire #3 (z = 780 -> aircraft z = 772.75) descending from above!
       this.physics.setState({

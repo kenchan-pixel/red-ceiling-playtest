@@ -52,6 +52,8 @@ export class RunwayLandingSystem {
     this.catapultTimer = 0;
     this.launchGraceTimer = 0;
     this.bowClearTimer = 0;
+    this.bolterGraceTimer = 0;
+    this.bolterCount = 0;
     this.rotationAchieved = false;
     this.lastOutcome = null;
     this.prevPos = new THREE.Vector3();
@@ -62,6 +64,8 @@ export class RunwayLandingSystem {
     this.catapultTimer = 0;
     this.launchGraceTimer = 0;
     this.bowClearTimer = 0;
+    this.bolterGraceTimer = 0;
+    this.bolterCount = 0;
     this.rotationAchieved = false;
     this.lastOutcome = null;
     this.hasPrevPos = false;
@@ -98,8 +102,9 @@ export class RunwayLandingSystem {
     return false;
   }
 
-  stepCatapultRoll(dt, physics, controls) {
+  stepCatapultRoll(dt, physics, controls, liveDeckY = null) {
     const deck = getCarrierDeckInfo();
+    const deckY = liveDeckY ?? deck.deckY;
     this.recordPrevPos(physics.position);
     this.catapultTimer += dt;
 
@@ -109,12 +114,12 @@ export class RunwayLandingSystem {
     physics.velocity.set(0, 0, -nextSpeed);
     physics.position.z -= nextSpeed * dt;
     physics.position.x = deck.catapultX;
-    physics.position.y = deck.deckY + GEAR_CLEARANCE;
+    physics.position.y = deckY + GEAR_CLEARANCE;
 
     const pwr = controls?.getEffectivePower ? controls.getEffectivePower() : { rawThrottle: controls.throttle, afterburner: controls.afterburner };
     physics.throttle = pwr.rawThrottle;
     physics.afterburner = pwr.afterburner;
-    physics.updateTelemetry(deck.deckY);
+    physics.updateTelemetry(deckY);
 
     // Release strictly PAST bow edge (bowZ - 8.0 = 532) with safe vertical clearance so frame 1 never false-lands!
     if (physics.position.z <= deck.bowZ - 8.0) {
@@ -128,10 +133,10 @@ export class RunwayLandingSystem {
     return false;
   }
 
-  getActiveGroundInfo(x, z) {
+  getActiveGroundInfo(x, z, liveDeckY = null) {
     const deck = getCarrierDeckInfo();
     if (Math.abs(x - deck.x) <= deck.halfWidth && z >= deck.bowZ && z <= deck.sternZ) {
-      return { surface: 'carrier', height: deck.deckY, name: 'CV-14 BOREALIS' };
+      return { surface: 'carrier', height: liveDeckY ?? deck.deckY, name: 'CV-14 BOREALIS' };
     }
     const base = getAirbaseInfo();
     if (Math.abs(x - base.x) <= base.halfWidth + 2 && z >= base.northZ - 10 && z <= base.southZ + 10) {
@@ -171,7 +176,12 @@ export class RunwayLandingSystem {
 
     const distCarrier = Math.hypot(pos.x - carrierRef.x, pos.z - carrierRef.touchdownZ);
     const distAirbase = Math.hypot(pos.x - airbaseRef.x, pos.z - airbase.z);
-    const useCarrier = distCarrier <= distAirbase;
+    const requiredSite = phase?.requiredSite ?? null;
+    const useCarrier = requiredSite === 'carrier'
+      ? true
+      : requiredSite === 'airbase'
+        ? false
+        : distCarrier <= distAirbase;
 
     const useSouthbound = !useCarrier && pos.z < airbase.z;
     const ref = useCarrier ? carrierRef : getApproachReference('airbase', useSouthbound);
@@ -259,9 +269,10 @@ export class RunwayLandingSystem {
     return { wire: null, title: 'DECK ROLLOUT (MISSED WIRES)', label: 'deck rollout' };
   }
 
-  evaluateContact(dt, physics, systems, stats) {
+  evaluateContact(dt, physics, systems, stats, liveDeckY = null) {
     if (this.launchGraceTimer > 0) this.launchGraceTimer = Math.max(0, this.launchGraceTimer - dt);
     if (this.bowClearTimer > 0) this.bowClearTimer = Math.max(0, this.bowClearTimer - dt);
+    if (this.bolterGraceTimer > 0) this.bolterGraceTimer = Math.max(0, this.bolterGraceTimer - dt);
 
     const pos = physics.position;
     const prev = this.hasPrevPos ? this.prevPos : pos;
@@ -297,14 +308,14 @@ export class RunwayLandingSystem {
       return this.makeCrash(CRASH_REASONS.CARRIER_HULL, 'Aircraft collided with the hull below flight deck level.', baseReport);
     }
 
-    const ground = this.getActiveGroundInfo(pos.x, pos.z);
+    const ground = this.getActiveGroundInfo(pos.x, pos.z, liveDeckY);
     const clearance = physics.gearDown ? GEAR_CLEARANCE : 0.95;
     const contactY = ground.height + clearance;
     baseReport.surface = ground.name;
     baseReport.altFt = Math.round(ground.height * M_TO_FT);
 
-    // Ignore carrier contact while clearing bow edge right after catapult release.
-    if (this.bowClearTimer > 0 && ground.surface === 'carrier') {
+    // Ignore carrier contact while clearing bow edge after catapult release or active bolter go-around.
+    if ((this.bowClearTimer > 0 || this.bolterGraceTimer > 0) && ground.surface === 'carrier') {
       return null;
     }
 
@@ -360,6 +371,9 @@ export class RunwayLandingSystem {
         );
       }
 
+      // Preserve pre-touchdown kinetic energy so Bolter go-around reflects actual approach speed!
+      const preTouchSpeedMs = Math.max(physics.speedMs || 0, iasKts * (1 / 1.943844));
+
       // Valid safe touchdown! Snap wheels cleanly flush onto deck/runway surface (y = height + GEAR_CLEARANCE).
       physics.position.y = ground.height + GEAR_CLEARANCE;
       physics.velocity.set(0, 0, 0);
@@ -379,6 +393,24 @@ export class RunwayLandingSystem {
       if (ground.surface === 'carrier') {
         const catchInfo = this.scoreCarrierWire(pos.x, pos.z);
         wire = catchInfo.wire;
+        // Real Bolter go-around: missed arresting wires with power >= 72% or AB launches cleanly back off deck!
+        if (wire === null && (physics.throttle >= 0.72 || physics.afterburner)) {
+          this.bolterGraceTimer = 1.4;
+          this.bolterCount += 1;
+          physics.position.y = ground.height + GEAR_CLEARANCE + 0.45;
+          const goMs = Math.max(66, Math.min(108, preTouchSpeedMs));
+          physics.velocity.set(0, 5.2, -goMs);
+          physics.euler.set(THREE.MathUtils.degToRad(6.5), 0, 0, 'YXZ');
+          physics.quaternion.setFromEuler(physics.euler);
+          physics.hookDown = true;
+          physics.updateTelemetry(ground.height);
+          return {
+            outcome: 'BOLTER',
+            surface: 'CV-14 BOREALIS',
+            title: 'BOLTER — GO AROUND',
+            bolterCount: this.bolterCount,
+          };
+        }
         title = catchInfo.title;
         detail = `Caught ${catchInfo.label} aboard CV-14 Borealis (${iasKts} KTS, ${sinkRateMs} m/s, ${rollDeg}° bank).`;
       }
@@ -389,8 +421,10 @@ export class RunwayLandingSystem {
         title,
         detail,
         wire,
+        bolterCount: this.bolterCount,
         missionSuccess: true,
         grade: this.computeGrade(wire, stats, systems),
+        coachTip: this.generateCoachTip('LANDED', { title, sinkRateMs, rollDeg, wire, iasKts, fuelPct: systems.fuelPct }, systems),
       };
       return this.lastOutcome;
     }
@@ -418,6 +452,43 @@ export class RunwayLandingSystem {
     return this.lastOutcome;
   }
 
+  generateCoachTip(outcome, report, systems) {
+    if (outcome === 'LANDED') {
+      if (report.wire === 3) {
+        return systems.hullPct < 80
+          ? 'Textbook #3 wire under battle damage — watch peak G-loads during egress.'
+          : report.fuelPct <= 22
+            ? 'Crisp #3 wire below bingo fuel — disciplined fuel recovery!'
+            : report.fuelPct <= 30
+              ? 'Crisp #3 wire right above bingo fuel — tight throttle discipline!'
+              : 'Centerline #3 wire arrestment! Try PRO 6-DOF or crosswind Act II.';
+      }
+      // On northbound CV-14 approach, WIRE_WORLD_Z = [748, 764, 780, 796]: #4 is stern/short, #1/#2 are bow/long!
+      if (report.wire === 4) {
+        return 'Slightly low/short over stern ramp — fly 3.8° glideslope (2 white / 2 red PAPI) for #3 wire.';
+      }
+      if (report.wire === 1 || report.wire === 2) {
+        return 'Long touchdown down-deck — reduce approach power slightly to settle onto #3 wire.';
+      }
+      if (this.bolterCount > 0) {
+        return `Recovered after ${this.bolterCount} bolter(s) — hold 135–145 KTS on final center.`;
+      }
+      return report.sinkRateMs > 4.5
+        ? 'Firm touchdown — flare gently below 30 FT AGL for smoother gear contact.'
+        : 'Smooth recovery! Try reducing afterburner early to maximize fuel reserve.';
+    }
+    const t = report.title || '';
+    if (t.includes('GEAR UP')) return 'Press G on final approach and verify 3 green gear LEDs before touchdown.';
+    if (t.includes('SINK RATE')) return 'Keep descent under 7.2 m/s (add throttle to arrest sink rate on final).';
+    if (t.includes('WING STRIKE')) return 'Level wings below ±16° bank before main wheels touch deck.';
+    if (t.includes('OVERSPEED')) return 'Deploy flaps (F) and airbrake (B) to cross threshold below 200 KTS.';
+    if (t.includes('ROTATION')) return 'Hold S on catapult bow exit until +10° pitch, then climb past 200 FT before leveling.';
+    if (t.includes('FUEL')) return 'Throttle out of afterburner (Tab) during cruise and divert to Boreal Base on low reserve.';
+    if (t.includes('STALL')) return 'Lower nose and add full power when airspeed approaches red stall band.';
+    if (t.includes('ISLAND') || t.includes('HULL')) return 'Stay aligned with yellow centerline and descend smoothly above ramp.';
+    return 'Monitor terrain clearance (RALT), Red Ceiling limit, and flare (X) on missile lock.';
+  }
+
   makeCrash(title, detail, report) {
     return {
       ...report,
@@ -426,6 +497,7 @@ export class RunwayLandingSystem {
       title,
       detail,
       grade: 'MIA',
+      coachTip: this.generateCoachTip('CRASHED', { title, ...report }, { hullPct: report.hullPct }),
     };
   }
 

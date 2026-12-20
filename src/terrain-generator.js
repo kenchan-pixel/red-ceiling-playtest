@@ -513,6 +513,9 @@ export class WorldTerrain {
     this.glideGates = [];
     this.radarSpinMesh = null;
     this.meatballLamp = null;
+    this.deckHeaveM = 0;
+    this.deckPitchRad = 0;
+    this.seaState = 0;
 
     this.buildTerrainMesh();
     this.buildWaterPlane();
@@ -1092,6 +1095,21 @@ export class WorldTerrain {
     this.waterUniforms.uSunDir.value.set(preset.sunDir[0], preset.sunDir[1], preset.sunDir[2]).normalize();
     this.waterUniforms.uFogColor.value.set(preset.fogColor);
     this.waterUniforms.uFogDensity.value = preset.fogDensity;
+    this.seaState = (preset.snowIntensity ?? 0) > 0 ? 1.0 : preset.id === 'HIGH_OVERCAST' ? 0.45 : 0;
+  }
+
+  getLiveDeckY(z = CARRIER_POS.z) {
+    const localZ = THREE.MathUtils.clamp(z - CARRIER_POS.z, -160, 160);
+    return this.deckHeaveM + CARRIER_DECK_Y * Math.cos(this.deckPitchRad) - localZ * Math.sin(this.deckPitchRad);
+  }
+
+  resetDeckMotion() {
+    this.deckHeaveM = 0;
+    this.deckPitchRad = 0;
+    if (this.carrierGroup) {
+      this.carrierGroup.position.y = 0;
+      this.carrierGroup.rotation.x = 0;
+    }
   }
 
   updatePAPIForRef(lamps, playerPos, ref) {
@@ -1120,6 +1138,17 @@ export class WorldTerrain {
 
     if (this.radarSpinMesh) {
       this.radarSpinMesh.rotation.y += dt * 1.4;
+    }
+    if (this.carrierGroup) {
+      if (this.seaState > 0) {
+        this.deckHeaveM = Math.sin(this.time * 1.15) * 0.42 * this.seaState;
+        this.deckPitchRad = Math.cos(this.time * 0.92) * 0.0085 * this.seaState;
+      } else {
+        this.deckHeaveM = 0;
+        this.deckPitchRad = 0;
+      }
+      this.carrierGroup.position.y = this.deckHeaveM;
+      this.carrierGroup.rotation.x = this.deckPitchRad;
     }
 
     if (ceilingFt && ceilingFt > 0) {
