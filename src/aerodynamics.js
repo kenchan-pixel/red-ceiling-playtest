@@ -244,7 +244,9 @@ export class FlightPhysics {
 
     const speedSq = prevSpeedMs * prevSpeedMs;
     const maxThrustAccel = baseMaxMs * baseMaxMs * BASE_DRAG_COEFF;
-    const thrustAccel = maxThrustAccel * power * engineHealth;
+    const thrust = maxThrustAccel * power * engineHealth;
+    // Scale excess thrust only, preserving top speed and idle glide.
+    const thrustAccel = thrust + Math.max(0, thrust - speedSq * BASE_DRAG_COEFF) * (this.spec.acceleration - 1);
     const gTurnDrag = Math.abs(this.angularRate.x) * 4.5 + Math.abs(this.gLoad - 1.0) * 0.85;
     const dragAccel = speedSq * dragCoeff + gTurnDrag;
 

@@ -16,7 +16,7 @@ export const AIRCRAFT_SPECS = {
     id: 'vx-17',
     code: 'VX-17',
     name: 'SKUA',
-    role: 'Balanced Naval Strike',
+    role: 'Armoured strike',
     unlocked: true,
     wingSweepMinDeg: 28,
     wingSweepMaxDeg: 28,
@@ -29,9 +29,10 @@ export const AIRCRAFT_SPECS = {
     maxRollRate: 2.85,
     maxYawRate: 0.72,
     radarStealthFactor: 1.0,
+    tank: 125, armour: 0.85, acceleration: 0.82, missileSpeed: 440, strikeDamage: 170, specialty: "Heavy warhead · one hit on HQ",
     fuelBurnScale: 1.0,
     ammoGun: 600,
-    ammoMissile: 6,
+    ammoMissile: 8,
     ammoFlare: 12,
   },
   'ix-24': {
@@ -51,6 +52,7 @@ export const AIRCRAFT_SPECS = {
     maxRollRate: 2.55,
     maxYawRate: 0.65,
     radarStealthFactor: 1.0,
+    tank: 100, armour: 1, acceleration: 1.24, missileSpeed: 620, strikeDamage: 110, specialty: "Fast missile · one hit on aces",
     fuelBurnScale: 1.15,
     ammoGun: 520,
     ammoMissile: 6,
@@ -73,6 +75,7 @@ export const AIRCRAFT_SPECS = {
     maxRollRate: 3.35,
     maxYawRate: 0.88,
     radarStealthFactor: 0.6,
+    tank: 90, armour: 1.1, acceleration: 1, missileSpeed: 470, strikeDamage: 125, specialty: "Tight turns · 40% less radar alert",
     fuelBurnScale: 1.18,
     ammoGun: 450,
     ammoMissile: 4,
@@ -633,3 +636,15 @@ export const CAMPAIGN_SORTIES = [
 export function getSortieById(id) {
   return CAMPAIGN_SORTIES.find((s) => s.id === id) ?? CAMPAIGN_SORTIES[0];
 }
+
+// Optional objectives are shared by the operations board and the flight recorder.
+export const ORDERS = {
+  'sortie-01': ['vx-17', 'Extra armour for your first launch', 'Stay at or below 900 FT through all 7 gates', g => !g.mission.bonusLost],
+  'sortie-02': ['ix-24', 'Fast missiles for the second wave', 'Destroy all 5 aircraft within 100 s', g => g.mission.interceptTime != null && g.mission.interceptTime <= 100],
+  'sortie-03': ['vx-17', 'Heavy missiles can break HQ in one shot', 'Kill RADAR-ALPHA first to delay SAMs by 20 s', g => !g.mission.bonusLost],
+  'sortie-04': ['vx-17', 'Large tank for a second approach', 'Trap with at least 20% fuel left', g => g.systems.fuelPct >= 20],
+  'sortie-05': ['sx-09', 'Lower radar signature in the searchlights', 'Return without taking damage', g => g.systems.hullPct >= 100],
+  'sortie-06': ['vx-17', 'Eight missiles for seven targets', 'Save at least one missile for the trip home', g => g.systems.ammoMissile > 0],
+  'sortie-07': ['ix-24', 'Close on raiders before they reach the tanker', 'Finish with at least 90% hull', g => g.systems.hullPct >= 90],
+  'sortie-08': ['sx-09', 'Low exposure on wave-top runs', 'Catch wire 3 in the storm', (g,r) => r.wire === 3],
+};

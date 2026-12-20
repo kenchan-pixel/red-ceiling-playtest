@@ -95,7 +95,7 @@ export class HudOverlay {
       this.drawSpeedTape(ctx, w, h, layout, sim);
       this.drawAltitudeTape(ctx, w, h, layout, sim);
       this.drawPitchLadderAndFPV(ctx, w, h, layout, sim);
-      this.drawTargetsAndWaypoints(ctx, w, h, layout, sim);
+      if (sim.state === 'FLYING') this.drawTargetsAndWaypoints(ctx, w, h, layout, sim);
       if (sim.controls.settings.landingGuide) {
         this.drawLandingGuidance(ctx, w, h, layout, sim);
       }
@@ -167,9 +167,42 @@ export class HudOverlay {
 
     const phase = sim.mission.getCurrentPhase();
     if (phase && sim.state !== 'LANDED' && sim.state !== 'CRASHED' && this.height >= 340) {
-      ctx.font = `bold ${layout.isShort ? 10 : 11}px Consolas, monospace`;
-      ctx.fillStyle = '#ffb84d';
-      ctx.fillText(phase.label, cx, topY + (layout.isShort ? 53 : 62));
+      const p = sim.physics;
+      const app = sim.controls.settings.landingGuide && sim.landing.getActiveApproachData(p, sim.mission);
+      let cue = sim.practiceFinal ? 'PRACTICE / TRAP ON CV-14' : phase.label;
+      if (!sim.isStagedShot && sim.currentSortie.id === 'sortie-02' && phase.type === 'AIR_INTERCEPT' && sim.elapsedSec < 100)
+        cue = 'INTERCEPT '+sim.mission.kills+'/5 · BONUS '+Math.ceil(100-sim.elapsedSec)+'s';
+      if (sim.currentSortie.id === 'sortie-03' && phase.type === 'STRIKE_TARGET' && !sim.mission.kills) cue = 'RADAR FIRST · DELAY SAM 20s';
+      if (sim.state === 'DECK_READY' && sim.controls.settings.takeoffGuide) cue = p.throttle >= 0.85 || p.afterburner ? '02  /  LAUNCH READY' : '01  /  THROTTLE 85%+';
+      else if (sim.state === 'FLYING' && sim.controls.settings.flightMode === 'EASY' && !sim.isStagedShot && ['AIR_INTERCEPT','STRIKE_TARGET'].includes(phase.type)) {
+        const fire = layout.touchActive ? 'TAP MSL' : 'PRESS R';
+        if (sim.mission.missileInbound) cue = layout.touchActive ? 'MISSILE · TAP FLARE + TURN' : 'MISSILE · X + TURN';
+        else if (sim.mission.seekerLocked && sim.systems.ammoMissile > 0) cue = 'LOCKED · ' + fire;
+        else if (sim.mission.lockProgress > 0 && sim.mission.lockProgress < 1) cue = 'TRACK TARGET · ' + Math.floor(sim.mission.lockProgress * 100) + '%';
+      }
+      else if (app && app.distKm < 2.5 && app.site === 'carrier') {
+        const offset = Math.round(Math.abs(app.lateralOffsetM));
+        cue = sim.landing.rollout ? 'HOOK DOWN  /  POWER UP'
+          : app.wrongSide ? 'FLY SOUTH OF CV-14 · TURN NORTH'
+          : !app.gearOk ? 'LOWER GEAR + HOOK' + (layout.touchActive ? '' : '  [G]')
+          : !app.flapsOk ? 'LOWER FLAPS' + (layout.touchActive ? '' : '  [F]')
+          : !app.sinkOk ? 'PULL UP · SINK TOO FAST'
+          : !app.bankOk ? 'LEVEL WINGS'
+          : offset > 15 ? 'MOVE ' + (app.lateralOffsetM > 0 ? 'LEFT ' : 'RIGHT ') + offset + ' M'
+          : p.iasKts > 180 ? 'SLOW TO 150 KT'
+          : p.iasKts < 120 ? 'ADD POWER · 150 KT'
+          : app.alongDist < 75 ? 'HOLD CENTER · POWER UP'
+          : app.altErrM > 6 ? 'HIGH · LOWER NOSE'
+          : app.altErrM < -6 ? 'LOW · RAISE NOSE'
+          : 'ON GLIDE · HOLD 140–160 KT';
+      }
+      ctx.font = `bold ${layout.isShort ? 11 : 13}px Consolas, monospace`;
+      const width = Math.min(w * 0.72, ctx.measureText(cue).width + 20);
+      const y = topY + (layout.isShort ? 54 : 63);
+      ctx.fillStyle = 'rgba(4,16,27,0.89)';
+      ctx.fillRect(cx - width/2, y - 13, width, 18);
+      ctx.fillStyle = cue.startsWith('ON GLIDE') ? '#62ffd8' : '#ffd08c';
+      ctx.fillText(cue, cx, y, width - 12);
     }
   }
 
@@ -646,7 +679,7 @@ export class HudOverlay {
 
     const p = sim.physics;
     const rotated = Boolean(sim.landing.rotationAchieved) && (p.position.y >= 56 || (p.pitchDeg >= 8.5 && p.vsiFpm > 600));
-    const text = rotated ? 'CLIMB OK — LEVEL & GEAR UP (G)' : 'PITCH +10° ROTATE (HOLD S)';
+    const text = rotated ? (layout.touchActive ? 'CLIMB OK · TAP GEAR' : 'CLIMB OK — LEVEL & GEAR UP (G)') : (layout.touchActive ? 'PULL STICK DOWN · +10°' : 'PITCH +10° ROTATE (HOLD S)');
     const color = rotated ? '#5effc8' : '#ffb84d';
     const y = layout.isPortrait ? Math.round(h * 0.56) : layout.isShort ? Math.round(h * 0.62) : Math.round(h * 0.66);
 
@@ -764,7 +797,9 @@ export class HudOverlay {
     // 3. Compact live landing requirements card (desktop top-left / portrait & landscape compact strip).
     const alignStr = app.wrongSide
       ? 'FROM SOUTH'
-      : Math.abs(app.headingErrDeg) <= 10 && Math.abs(app.lateralOffsetM) <= 24
+      : Math.abs(app.lateralOffsetM) > 17.5
+        ? (app.lateralOffsetM > 0 ? 'L ' : 'R ') + Math.round(Math.abs(app.lateralOffsetM)) + 'M'
+      : Math.abs(app.headingErrDeg) <= 10
         ? 'ON LINE'
         : `${app.headingErrDeg >= 0 ? 'R' : 'L'} ${Math.abs(Math.round(app.headingErrDeg))}°`;
     const cfgOk = app.gearOk && app.flapsOk;

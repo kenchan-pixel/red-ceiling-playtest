@@ -59,6 +59,7 @@ export class SystemsManager {
 
   applyDamage(amount, cause = 'COMBAT HIT', targetSub = null) {
     if (amount <= 0) return;
+    if (cause.startsWith("ENEMY") || cause === "COMBAT HIT") amount *= this.spec.armour;
     this.hullPct = Math.max(0, this.hullPct - amount);
     this.damageFlash = Math.min(1, this.damageFlash + 0.65);
     this.hitCause = cause;
@@ -115,7 +116,7 @@ export class SystemsManager {
       burnPerSec = 0.14 + (physics.throttle / 0.72) * 0.2;
     }
     this.fuelLeakRate = this.subsystems.fuelSys < 65 ? ((65 - this.subsystems.fuelSys) / 65) * 0.36 : 0;
-    this.fuelPct = Math.max(0, this.fuelPct - (burnPerSec * this.spec.fuelBurnScale + this.fuelLeakRate) * dt);
+    this.fuelPct = Math.max(0, this.fuelPct - (burnPerSec * this.spec.fuelBurnScale * 100 / this.spec.tank + this.fuelLeakRate) * dt);
     this.bingoFuel = this.fuelPct <= 22;
 
     // Sustained Over-G structural & subsystem fatigue above 8.8 G threshold.
@@ -148,7 +149,7 @@ export class SystemsManager {
     const dCarrier = Math.hypot(physics.position.x - carrier.x, physics.position.z - carrier.z);
     const dBase = Math.hypot(physics.position.x - base.x, physics.position.z - base.z);
     const cruiseSpeedMs = Math.max(125, Math.min(220, physics.speedMs || 165));
-    const cruiseBurnPerSec = 0.34 * this.spec.fuelBurnScale + this.fuelLeakRate;
+    const cruiseBurnPerSec = 0.34 * this.spec.fuelBurnScale * 100 / this.spec.tank + this.fuelLeakRate;
     const rsvCarrier = Math.round(this.fuelPct - (cruiseBurnPerSec * (dCarrier / cruiseSpeedMs) + 4.0));
     const rsvBase = Math.round(this.fuelPct - (cruiseBurnPerSec * (dBase / cruiseSpeedMs) + 4.0));
 

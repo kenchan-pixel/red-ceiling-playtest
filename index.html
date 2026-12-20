@@ -54,10 +54,10 @@
           <div>
             <div class="menu-kicker-row">
               <div class="menu-kicker">OPERATION: BOREAL CEILING // CV-14 BOREALIS</div>
-              <span id="app-version" class="version-badge">v1.5</span>
+              <span id="app-version" class="version-badge">v1.6</span>
             </div>
             <h1 class="menu-title">RED <span>CEILING</span></h1>
-            <p class="menu-subtitle">Tactical Naval Aviation over Boreal Strait. Stay under the radar ceiling, manage subsystems &amp; fuel reserves, and bring your jet home.</p>
+            <p class="menu-subtitle">BOREAL STRAIT &nbsp; / &nbsp; NAVAL AIR WING 14</p>
           </div>
           <div class="aircraft-badge">
             <div id="badge-code" class="badge-code">VX-17</div>
@@ -79,11 +79,20 @@
           </div>
           <div class="quick-actions">
             <button id="menu-btn-settings" class="btn-ghost" type="button">SETTINGS</button>
-            <button id="menu-btn-launch" class="btn-primary" type="button">LAUNCH SORTIE</button>
+            <button id="menu-btn-launch" class="btn-primary" type="button">MISSION BRIEF</button>
           </div>
         </div>
 
+        <div class="flight-brief">
+          <div aria-live="polite"><b id="brief-name"></b><p id="brief-task"></p></div>
+          <button class="btn-ghost" id="practice-final" type="button">PRACTICE LANDING</button>
+        </div>
         <div id="sortie-grid" class="sortie-grid"></div>
+        <details class="flight-school"><summary>FLIGHT SCHOOL &nbsp; / &nbsp; Launch · Combat · Landing</summary>
+          <section><p><b>01 &nbsp; LAUNCH</b>Max throttle + AB, then CATAPULT or Space. Pull the stick down or hold S as you leave the bow. Climb at 10°, then retract gear and flaps.</p>
+          <p><b>02 &nbsp; INTERCEPT</b>Bank toward the red arrow. Hold 310–370 KT for tighter turns. Keep the target ahead until locked, then press MSL or R. Use FLARE or X against incoming missiles.</p>
+          <p><b>03 &nbsp; RECOVER</b>Approach CV-14 from the south, heading 000°. Lower gear and flaps. Aim for two white and two red lights at 140–160 KT. Keep sink below 7.2 m/s. Power up at contact for a second chance if the hook misses.</p></section>
+        </details>
 
         <div class="controls-legend">
           <span><strong>W/S</strong> Pitch</span>
@@ -129,7 +138,7 @@
         <div class="modal-header-row">
           <div class="modal-title-group">
             <div class="modal-title">AVIONICS &amp; CONTROL SETTINGS</div>
-            <span id="settings-version" class="modal-version">v1.5</span>
+            <span id="settings-version" class="modal-version">v1.6</span>
           </div>
           <button id="btn-settings-close" class="btn-ghost small-btn" type="button">DONE</button>
         </div>
@@ -206,6 +215,17 @@
     </section>
 
     <!-- Non-Obstructing Debrief / Black-Box Overlay (preserves live 3D aircraft/carrier/crash view) -->
+    <dialog id="orders">
+      <div class="ops-body">
+        <small id="ops-meta"></small><h2 id="ops-title"></h2>
+        <ol id="ops-route"></ol>
+        <p id="ops-bonus"></p>
+        <div id="ops-fit"></div>
+        <div id="ops-fleet"></div>
+        <p id="ops-spec"></p><div id="ops-points"></div><div id="ops-mods"></div>
+      </div>
+      <div class="ops-actions"><button class="btn-ghost" id="ops-back">BACK</button><button class="btn-primary" id="ops-go">FLY SORTIE</button></div>
+    </dialog>
     <section id="debrief-overlay" class="debrief-overlay hidden" aria-live="polite">
       <div class="debrief-card">
         <div class="debrief-hero-row">
@@ -218,6 +238,7 @@
         <h2 id="debrief-title" class="debrief-title">3-WIRE PERFECT ARREST</h2>
         <p id="debrief-detail" class="debrief-detail"></p>
         <div id="debrief-coach" class="debrief-coach hidden"></div>
+        <div id="score-lines"></div>
         <div class="debrief-stats" id="debrief-stats"></div>
         <div class="debrief-actions">
           <button id="btn-debrief-retry" class="btn-primary" type="button">FLY AGAIN</button>

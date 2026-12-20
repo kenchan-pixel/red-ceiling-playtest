@@ -61,6 +61,7 @@ export class RunwayLandingSystem {
   }
 
   reset() {
+    this.rollout = null;
     this.catapultTimer = 0;
     this.launchGraceTimer = 0;
     this.bowClearTimer = 0;
@@ -233,7 +234,7 @@ export class RunwayLandingSystem {
       locNorm,
       gsNorm,
       ipWorld: { x: ref.x, y: ref.aimY + 120, z: carrierRef.touchdownZ + 1150 },
-      alignOk: !wrongSide && Math.abs(headingErrDeg) <= 28 && Math.abs(lateralOffsetM) <= Math.max(30, Math.max(120, alongDist) * 0.14),
+      alignOk: !wrongSide && Math.abs(headingErrDeg) <= 28 && Math.abs(lateralOffsetM) <= Math.max(useCarrier ? 17.5 : 30, Math.max(0, alongDist) * 0.14),
       gearOk: Boolean(physics.gearDown),
       flapsOk: Boolean(physics.flapsDown),
       speedOk: physics.iasKts <= 200 && physics.iasKts >= (physics.flapsDown ? 105 : 130),
@@ -242,31 +243,30 @@ export class RunwayLandingSystem {
     };
   }
 
-  scoreCarrierWire(aircraftX, aircraftZ) {
+  // Northbound final. Sweep the hook across each cable in travel order.
+  advanceRollout(dt, physics, liveDeckY) {
+    const roll = this.rollout;
+    const pos = physics.position;
+    const oldZ = pos.z + 7.25;
+    const dx = physics.velocity.x * dt;
+    const dz = Math.min(-1, physics.velocity.z) * dt;
     const deck = getCarrierDeckInfo();
-    if (Math.abs(aircraftX - deck.x) > 17.5) {
-      return { wire: null, title: 'DECK ROLLOUT (OFF-CENTER)', label: 'off-center rollout' };
+    for (let i = WIRE_WORLD_Z.length - 1; i >= 0; i--) {
+      const t = (WIRE_WORLD_Z[i] - oldZ) / dz;
+      if (t < 0 || t > 1 || Math.abs(pos.x + dx * t - deck.x) > 17.5) continue;
+      pos.x += dx * t;
+      pos.z = WIRE_WORLD_Z[i] - 7.25;
+      roll.wire = i + 1;
+      break;
     }
-    // Tailhook tip drags ~7.25m aft of aircraft center (matches deployed tailhook mesh).
-    const hookZ = aircraftZ + 7.25;
-    let bestIdx = -1;
-    let bestDist = Infinity;
-    for (let i = 0; i < WIRE_WORLD_Z.length; i++) {
-      const d = Math.abs(hookZ - WIRE_WORLD_Z[i]);
-      if (d < bestDist) {
-        bestDist = d;
-        bestIdx = i;
-      }
+    if (!roll.wire) {
+      pos.x += dx;
+      pos.z += dz;
     }
-    // Generous catch window across the arresting cable zone (wires at 748, 764, 780, 796).
-    if (hookZ >= WIRE_WORLD_Z[0] - 18 && hookZ <= WIRE_WORLD_Z[3] + 22 && bestIdx >= 0) {
-      const wireNum = bestIdx + 1;
-      if (wireNum === 3) {
-        return { wire: 3, title: '3-WIRE PERFECT ARREST', label: '#3 wire' };
-      }
-      return { wire: wireNum, title: `${wireNum}-WIRE ARRESTED`, label: `#${wireNum} wire` };
-    }
-    return { wire: null, title: 'DECK ROLLOUT (MISSED WIRES)', label: 'deck rollout' };
+    pos.y = liveDeckY + GEAR_CLEARANCE;
+    if (!roll.wire && pos.z + 7.25 > WIRE_WORLD_Z[0] && Math.abs(pos.x - deck.x) <= deck.halfWidth) return null;
+    this.rollout = null;
+    return roll;
   }
 
   evaluateContact(dt, physics, systems, stats, liveDeckY = null) {
@@ -276,9 +276,12 @@ export class RunwayLandingSystem {
 
     const pos = physics.position;
     const prev = this.hasPrevPos ? this.prevPos : pos;
-    const iasKts = Math.round(physics.iasKts);
-    const sinkRateMs = Number(physics.sinkRateMs.toFixed(1));
-    const rollDeg = Number(physics.rollDeg.toFixed(1));
+    const rolling = this.rollout;
+    const completed = rolling && this.advanceRollout(dt, physics, liveDeckY ?? getCarrierDeckInfo().deckY);
+    if (rolling && !completed) return null;
+    const iasKts = completed?.report.iasKts ?? Math.round(physics.iasKts);
+    const sinkRateMs = completed?.report.sinkRateMs ?? Number(physics.sinkRateMs.toFixed(1));
+    const rollDeg = completed?.report.rollDeg ?? Number(physics.rollDeg.toFixed(1));
     const baseReport = {
       surface: 'BOREAL STRAIT',
       iasKts,
@@ -308,6 +311,7 @@ export class RunwayLandingSystem {
       return this.makeCrash(CRASH_REASONS.CARRIER_HULL, 'Aircraft collided with the hull below flight deck level.', baseReport);
     }
 
+    if (completed) Object.assign(baseReport, completed.report);
     const ground = this.getActiveGroundInfo(pos.x, pos.z, liveDeckY);
     const clearance = physics.gearDown ? GEAR_CLEARANCE : 0.95;
     const contactY = ground.height + clearance;
@@ -374,6 +378,24 @@ export class RunwayLandingSystem {
       // Preserve pre-touchdown kinetic energy so Bolter go-around reflects actual approach speed!
       const preTouchSpeedMs = Math.max(physics.speedMs || 0, iasKts * (1 / 1.943844));
 
+      let wire = completed?.wire ?? null;
+      if (ground.surface === 'carrier' && !completed) {
+        const hookZ = pos.z + 7.25;
+        const index = WIRE_WORLD_Z.findIndex(z => Math.abs(z - hookZ) < 0.001);
+        if (index >= 0 && Math.abs(pos.x - deck.x) <= 17.5) wire = index + 1;
+        else if (hookZ > WIRE_WORLD_Z[0]) {
+          this.rollout = { report: baseReport, wire: null };
+          pos.y = contactY;
+          physics.velocity.y = 0;
+          physics.velocity.z = Math.min(-1, physics.velocity.z);
+          physics.hookDown = true;
+          physics.euler.x = physics.euler.z = 0;
+          physics.quaternion.setFromEuler(physics.euler);
+          physics.updateTelemetry(ground.height);
+          return null;
+        }
+      }
+
       // Valid safe touchdown! Snap wheels cleanly flush onto deck/runway surface (y = height + GEAR_CLEARANCE).
       physics.position.y = ground.height + GEAR_CLEARANCE;
       physics.velocity.set(0, 0, 0);
@@ -389,10 +411,9 @@ export class RunwayLandingSystem {
 
       let title = 'SMOOTH RUNWAY TOUCHDOWN';
       let detail = `Recovered cleanly at ${ground.name} (${iasKts} KTS, sink ${sinkRateMs} m/s, bank ${rollDeg}°).`;
-      let wire = null;
+
       if (ground.surface === 'carrier') {
-        const catchInfo = this.scoreCarrierWire(pos.x, pos.z);
-        wire = catchInfo.wire;
+
         // Real Bolter go-around: missed arresting wires with power >= 72% or AB launches cleanly back off deck!
         if (wire === null && (physics.throttle >= 0.72 || physics.afterburner)) {
           this.bolterGraceTimer = 1.4;
@@ -411,8 +432,8 @@ export class RunwayLandingSystem {
             bolterCount: this.bolterCount,
           };
         }
-        title = catchInfo.title;
-        detail = `Caught ${catchInfo.label} aboard CV-14 Borealis (${iasKts} KTS, ${sinkRateMs} m/s, ${rollDeg}° bank).`;
+        title = wire === 3 ? '3-WIRE PERFECT ARREST' : wire ? wire + '-WIRE ARRESTED' : 'NO WIRE';
+        detail = !wire ? 'Hook cleared all four cables without arrestment.' : `Caught #${wire} wire aboard CV-14 Borealis (${iasKts} KTS, ${sinkRateMs} m/s, ${rollDeg}° bank).`;
       }
 
       this.lastOutcome = {
@@ -421,9 +442,10 @@ export class RunwayLandingSystem {
         title,
         detail,
         wire,
+        missReason: completed ? 'Hook outside the cables. Centerline offset at last check: ' + Math.abs(pos.x - deck.x).toFixed(1) + ' m (limit 17.5 m).' : 'Late touchdown. The hook was already past the last cable.',
         bolterCount: this.bolterCount,
         missionSuccess: true,
-        grade: this.computeGrade(wire, stats, systems),
+        ...this.scoreRecovery(wire, stats, systems),
         coachTip: this.generateCoachTip('LANDED', { title, sinkRateMs, rollDeg, wire, iasKts, fuelPct: systems.fuelPct }, systems),
       };
       return this.lastOutcome;
@@ -501,16 +523,11 @@ export class RunwayLandingSystem {
     };
   }
 
-  computeGrade(wire, stats, systems) {
-    let score = 70;
-    if (wire === 3) score += 20;
-    else if (wire === 2 || wire === 4) score += 12;
-    else if (wire === 1) score += 6;
-    score += Math.min(10, stats.kills * 5);
-    if (systems.hullPct < 70) score -= 10;
-    if (score >= 92) return 'S';
-    if (score >= 82) return 'A';
-    if (score >= 70) return 'B';
-    return 'C';
+  scoreRecovery(wire, stats, systems, bonus = null) {
+    const points = { Recovery: 70, ['Wire ' + (wire || '—')]: [0,6,12,20,12][wire || 0],
+      Kills: Math.min(10, stats.kills * 5), 'Hull <70%': systems.hullPct < 70 ? -10 : 0 };
+    if (bonus !== null) points.Bonus = bonus ? 10 : 0;
+    const score = Object.values(points).reduce((sum,n) => sum+n,0);
+    return { points, score, grade: score >= 92 ? 'S' : score >= 82 ? 'A' : score >= 70 ? 'B' : 'C' };
   }
 }

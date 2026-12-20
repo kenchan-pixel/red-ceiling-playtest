@@ -1,3 +1,4 @@
+import { ORDERS } from './missions-data.js';
 // Fixed 60Hz game loop, state machine, ACES Filmic sRGB WebGL renderer,
 // hull destruction handling, mission success separation, modal pause, and smooth camera handoff.
 
@@ -95,9 +96,9 @@ export class FlightGameLoop {
     return this.landing.getActiveGroundInfo(x, z, this.terrain.getLiveDeckY(z)).height;
   }
 
-  setAircraft(aircraftId) {
-    const nextSpec = AIRCRAFT_SPECS[aircraftId];
-    if (!nextSpec || nextSpec.id === this.spec.id) return false;
+  setAircraft(aircraftId, nextSpec = AIRCRAFT_SPECS[aircraftId]) {
+    if (!nextSpec) return false;
+    const sameMesh = nextSpec.id === this.spec.id;
     this.spec = nextSpec;
     this.physics.spec = nextSpec;
     this.physics.wingSweepDeg = nextSpec.wingSweepMinDeg ?? 28;
@@ -108,6 +109,7 @@ export class FlightGameLoop {
       this.systems.ammoFlare = nextSpec.ammoFlare;
     }
 
+    if (sameMesh) return false;
     if (this.playerMesh?.root) {
       this.scene.remove(this.playerMesh.root);
       const geos = new Set();
@@ -207,6 +209,8 @@ export class FlightGameLoop {
     this.terrain.applyWaterTheme(weather);
     this.physics.crosswindX = weather.crosswindX ?? 0;
 
+    this.practiceFinal = false;
+    this.arrestSpeed = 0;
     this.landing.reset();
     this.mission.loadSortie(this.currentSortie);
     this.systems.reset(this.currentSortie.fuelStart ?? 100);
@@ -256,6 +260,23 @@ export class FlightGameLoop {
     if (startImmediately && this.currentSortie.radioIntro) {
       this.pushRadio(this.currentSortie.radioIntro.callsign, this.currentSortie.radioIntro.text);
     }
+    this.hooks.onStateChange?.(this.state, this);
+  }
+
+  startFinalPractice() {
+    this.loadSortie('free-flight', false);
+    this.practiceFinal = true;
+    this.physics.crosswindX = 0;
+    this.landing.reset();
+    this.mission.phaseIndex = this.currentSortie.phases.length - 1;
+    this.mission.startCurrentPhase();
+    this.physics.setState({ x: 0, y: 102, z: 1980, headingDeg: 0, pitchDeg: -3.8,
+      speedKts: 145, gearDown: true, flapsDown: true });
+    this.controls.resetFlightInputs(0.17, false);
+    this.physics.throttle = 0.17;
+    this.state = 'FLYING';
+    this.syncPlayerMesh();
+    this.cameraRig.update(this.fixedDt, this, true);
     this.hooks.onStateChange?.(this.state, this);
   }
 
@@ -326,6 +347,12 @@ export class FlightGameLoop {
   }
 
   finishEndedState(outcomeReport) {
+    const order = ORDERS[this.currentSortie.id];
+    if (outcomeReport.missionSuccess && order && !this.practiceFinal) {
+      const earned = order[3](this, outcomeReport);
+      Object.assign(outcomeReport, this.landing.scoreRecovery(outcomeReport.wire, outcomeReport, this.systems, earned));
+      outcomeReport.challenge = order[2];
+    }
     this.lastOutcome = outcomeReport;
     this.state = outcomeReport.outcome;
     this.lookBackHeld = false;
@@ -338,6 +365,7 @@ export class FlightGameLoop {
     this.cameraRig.update(this.fixedDt, this, true);
 
     if (outcomeReport.outcome === 'LANDED') {
+      this.arrestSpeed = outcomeReport.wire ? outcomeReport.iasKts * 0.514444 : 0;
       this.audio.playArrest();
       this.systems.refuelAndRepair();
     } else {
@@ -419,7 +447,7 @@ export class FlightGameLoop {
     const input = this.controls.sample(dt);
     this.lookBackHeld = Boolean(input.lookBack);
 
-    if (this.controls.consumeAction('gear') && (this.state === 'FLYING' || this.state === 'DECK_READY')) {
+    if (this.controls.consumeAction('gear') && !this.landing.rollout && (this.state === 'FLYING' || this.state === 'DECK_READY')) {
       this.physics.gearDown = !this.physics.gearDown;
       this.physics.hookDown = this.physics.gearDown;
     }
@@ -474,7 +502,10 @@ export class FlightGameLoop {
       if (this.landing.launchGraceTimer > 0 && (this.physics.pitchDeg >= 8.5 || this.physics.position.y >= 56)) {
         this.landing.rotationAchieved = true;
       }
-      this.physics.step(
+      if (this.landing.rollout) {
+        this.physics.throttle = input.throttle;
+        this.physics.afterburner = input.afterburner;
+      } else this.physics.step(
         dt,
         input,
         this.systems,
@@ -534,18 +565,18 @@ export class FlightGameLoop {
               contact.grade = 'INC';
               contact.detail = `Safe recovery at ${contact.surface}, but mission incomplete. ${this.mission.getRemainingObjectivesText()}`;
               contact.coachTip = 'Complete all active sortie objectives before recovering, or divert only when fuel requires.';
-            } else if (activePhase?.requiredSite === 'carrier' && contact.surface !== 'CV-14 BOREALIS') {
+            } else if ((activePhase?.requiredSite === 'carrier' || this.practiceFinal) && contact.surface !== 'CV-14 BOREALIS') {
               contact.missionSuccess = false;
               contact.title = 'WRONG RECOVERY SITE';
               contact.grade = 'INC';
               contact.detail = `Safe landing at ${contact.surface}, but orders require CV-14 Borealis carrier trap.`;
               contact.coachTip = 'Follow ICLS guidance south to CV-14 Borealis for the mandatory carrier wire trap.';
-            } else if (activePhase?.requireWire && contact.wire === null) {
+            } else if ((activePhase?.requireWire || this.practiceFinal) && contact.wire === null) {
               contact.missionSuccess = false;
-              contact.title = 'MISSED WIRES — BOLTER';
+              contact.title = 'MISSED WIRES — LOW POWER';
               contact.grade = 'INC';
-              contact.detail = `Safe deck rollout at ${contact.surface}, but no arresting wire engaged (center ±17.5m).`;
-              contact.coachTip = 'Touch down on centerline (±17.5m) with >= 72% power ready to execute a bolter go-around.';
+              contact.detail = contact.missReason;
+              contact.coachTip = 'Aim for the center stripe. Push power to 72% or more before the last wire to go around on a miss.';
             }
           }
           this.finishEndedState(contact);
@@ -553,6 +584,9 @@ export class FlightGameLoop {
       }
     } else if (this.state === 'LANDED' || this.state === 'CRASHED') {
       if (this.state === 'LANDED' && this.lastOutcome?.surface === 'CV-14 BOREALIS') {
+        const nextSpeed = Math.max(0, this.arrestSpeed - 42 * dt);
+        this.physics.position.z -= (this.arrestSpeed + nextSpeed) * 0.5 * dt;
+        this.arrestSpeed = nextSpeed;
         this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
       }
       this.mission.updateEffects(dt);

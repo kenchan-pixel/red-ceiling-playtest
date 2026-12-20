@@ -261,6 +261,8 @@ export class MissionController {
     this.clearAll();
     this.sortie = sortie;
     this.phaseIndex = 0;
+    this.bonusLost = false;
+    this.interceptTime = null;
     this.radarCeilingFt = sortie.radarCeilingFt ?? null;
     this.startCurrentPhase();
   }
@@ -990,7 +992,7 @@ export class MissionController {
       mesh: mslMesh,
       trail,
       velocity: dir.multiplyScalar(Math.max(360, physics.speedMs + 220)),
-      speed: 470,
+      speed: systems.spec.missileSpeed,
       turnRate: 3.1,
       life: 8.5,
       fromPlayer: true,
@@ -1141,6 +1143,7 @@ export class MissionController {
     this.searchlightWarnCd = Math.max(0, this.searchlightWarnCd - dt);
     const aboveCeiling = Boolean(this.radarCeilingFt && p.altitudeFt > this.radarCeilingFt);
     if (aboveCeiling) {
+      if (this.sortie.id === 'sortie-01' && this.phaseIndex === 0) this.bonusLost = true;
       const rate = (18 + (p.altitudeFt - this.radarCeilingFt) * 0.08) * sim.spec.radarStealthFactor;
       this.radarAlert = Math.min(100, this.radarAlert + rate * dt);
     }
@@ -1643,7 +1646,7 @@ export class MissionController {
         for (const e of this.enemies) {
           if (!e.alive) continue;
           if (m.mesh.position.distanceTo(e.mesh.root.position) < 30) {
-            e.hp -= 120;
+            e.hp -= sim.spec.id === 'ix-24' ? 150 : 120;
             this.spawnExplosion(e.mesh.root.position, 1.4);
             remove = true;
             if (e.hp <= 0) this.destroyEnemy(e, sim);
@@ -1655,7 +1658,7 @@ export class MissionController {
             if (!t.alive) continue;
             const hitR = t.kind === 'NAVAL_FRIGATE' ? 44 : 34;
             if (m.mesh.position.distanceTo(t.mesh.position) < hitR) {
-              t.hp -= 125;
+              t.hp -= sim.spec.strikeDamage;
               this.spawnExplosion(t.mesh.position, 1.6);
               remove = true;
               if (t.hp <= 0) this.destroyStrikeTarget(t, sim);
@@ -1701,6 +1704,7 @@ export class MissionController {
     enemy.alive = false;
     enemy.mesh.root.visible = false;
     this.kills += 1;
+    if (this.sortie.id === 'sortie-02' && this.kills === 5) this.interceptTime = sim.elapsedSec;
     this.spawnExplosion(enemy.mesh.root.position, 2.1);
     sim.audio.playExplosion();
     sim.pushRadio('SKUA-1', `Splash one! ${enemy.callsign} destroyed.`);
@@ -1709,6 +1713,13 @@ export class MissionController {
 
   destroyStrikeTarget(target, sim) {
     if (!target.alive) return;
+    if (this.sortie.id === 'sortie-03' && this.kills === 0) {
+      this.bonusLost = target.kind !== 'RADAR_DOME';
+      if (!this.bonusLost) {
+        for (const site of this.strikeTargets) site.samCooldown += 20;
+        sim.pushRadio('AWACS', 'Radar offline. Battery launches delayed 20 seconds.');
+      }
+    }
     target.alive = false;
     target.mesh.visible = false;
     this.kills += 1;

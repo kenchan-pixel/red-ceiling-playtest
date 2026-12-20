@@ -606,14 +606,19 @@ export class WorldTerrain {
           `#include <color_fragment>
           vec3 tN = normalize(vTerrainWn);
           float nXZ = tNoise(vTerrainWp.xz * 0.0045) * 0.65 + tNoise(vTerrainWp.xz * 0.017) * 0.35;
-          float strata = sin(vTerrainWp.y * 0.16 + nXZ * 3.8);
+          vec2 face = vec2(vTerrainWp.z + vTerrainWp.x * 0.71, vTerrainWp.y + vTerrainWp.x * 0.24);
+          float fissure = tNoise(face * vec2(0.12,0.018) + nXZ * 4.0);
+          float grain = tNoise(face * 0.16);
+          float strata = sin(vTerrainWp.y * 0.16 + nXZ * 7.8 + fissure * 2.6);
           vec3 basaltCol = vec3(0.042, 0.068, 0.098);
           vec3 slateCol = vec3(0.140, 0.195, 0.258);
           vec3 snowCol = vec3(0.76, 0.85, 0.92);
           float snowMask = smoothstep(105.0, 340.0, vTerrainWp.y + (nXZ - 0.5) * 140.0) * smoothstep(0.32, 0.78, tN.y);
           float ledgeSnow = smoothstep(0.56, 0.82, tN.y) * smoothstep(26.0, 95.0, vTerrainWp.y) * 0.55;
           vec3 rockAlbedo = mix(basaltCol, slateCol, clamp(0.45 + 0.28 * strata + (nXZ - 0.5) * 0.35, 0.0, 1.0));
-          vec3 shelfTint = mix(vec3(0.24, 0.44, 0.54), rockAlbedo, smoothstep(-2.0, 22.0, vTerrainWp.y));
+          rockAlbedo *= 0.44 + fissure * 0.85 + grain * 0.32;
+          ledgeSnow = max(ledgeSnow, smoothstep(0.68,0.85,fissure * 0.54 + grain * 0.14 + tN.y * 0.44) * smoothstep(12.0,135.0,vTerrainWp.y));
+          vec3 shelfTint = mix(vec3(0.16, 0.39, 0.46), rockAlbedo, smoothstep(-2.0, 12.0 + grain * 6.0, vTerrainWp.y));
           diffuseColor.rgb = mix(shelfTint, snowCol, clamp(max(snowMask, ledgeSnow), 0.0, 1.0));`,
         );
     };
@@ -694,7 +699,9 @@ export class WorldTerrain {
           vec3 H = normalize(normalize(uSunDir) + V);
           float nh = max(dot(N, H), 0.0);
           float glint = 0.28 * pow(nh, 64.0) + 1.45 * pow(nh, 320.0);
-          col += uSunColor * glint;
+          float ripple = wNoise(p * vec2(0.16,0.81) + vec2(n1z,uTime*0.68));
+          col += uSunColor * glint * (0.28 + ripple * 1.5);
+          col += vec3(0.13,0.26,0.32) * smoothstep(0.76,0.98,ripple) * (0.24 + n1z * 0.2);
 
           // Shoreline surf & thin glacial shelf ice from precomputed HEIGHT_GRID mask.
           vec2 sUv = (p - uWorldMin) / uWorldSize;

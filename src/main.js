@@ -2,9 +2,9 @@
 // missionSuccess vs early-RTB debrief gating, checklist & touch visibility.
 
 import { FlightGameLoop } from './game-loop.js';
-import { AIRCRAFT_SPECS, CAMPAIGN_SORTIES } from './missions-data.js';
+import { ORDERS, AIRCRAFT_SPECS, CAMPAIGN_SORTIES } from './missions-data.js';
 
-export const APP_VERSION = 'v1.5';
+export const APP_VERSION = 'v1.6';
 const GRADES_KEY = 'red_ceiling_grades_v1';
 const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
 const SORTIE_NEXT_MAP = {
@@ -48,6 +48,8 @@ export class RedCeilingApp {
     this.renderSortieCards();
     this.syncAircraftUI(this.game.spec);
     this.bindUI();
+    this.fitAircraft(this.game.spec.id);
+    if (new URLSearchParams(location.search).has('shot')) this.game.setAircraft(this.game.spec.id, AIRCRAFT_SPECS[this.game.spec.id]);
     this.handleResize();
     this.updateTouchVisibility();
 
@@ -55,8 +57,19 @@ export class RedCeilingApp {
     const shot = params.get('shot');
     if (shot && ['1', '2', '3', '4'].includes(shot)) {
       this.game.stageScreenshot(shot);
+    } else if (params.get('practice') === 'carrier') {
+      this.game.startFinalPractice();
+      this.game.togglePause();
     }
 
+    if (params.get('brief') && !shot && this.game.state === 'MENU') {
+      const id = 'sortie-'+params.get('brief');
+      if (ORDERS[id]) {
+        this.selectedSortieId = id;
+        this.renderSortieCards();
+        this.briefing();
+      }
+    }
     this.game.start();
   }
 
@@ -64,12 +77,16 @@ export class RedCeilingApp {
     const grid = document.getElementById('sortie-grid');
     if (!grid) return;
     grid.innerHTML = '';
+    const selected = CAMPAIGN_SORTIES.find(s => s.id === this.selectedSortieId);
+    document.getElementById('brief-name').textContent = selected.code + '  /  ' + selected.title;
+    document.getElementById('brief-task').textContent = selected.description;
 
     for (const s of CAMPAIGN_SORTIES) {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `sortie-card${s.locked ? ' locked' : ''}${s.id === this.selectedSortieId ? ' selected' : ''}`;
       card.disabled = Boolean(s.locked);
+      card.setAttribute('aria-pressed', String(s.id === this.selectedSortieId));
 
       const bestGrade = this.loadBestGrades()[s.id];
       const gradeClass = bestGrade === 'A' ? 'grade-a' : (bestGrade === 'B' || bestGrade === 'C') ? 'grade-b' : '';
@@ -78,24 +95,91 @@ export class RedCeilingApp {
       card.innerHTML = `
         <div class="sortie-card-top"><span>${s.act} // ${s.code}</span><span>${status}</span></div>
         <div class="sortie-card-title">${s.title}</div>
-        <div class="sortie-card-desc">${s.description}</div>
-        <div class="sortie-card-meta"><span>${s.subtitle}</span>${gradeHtml}</div>
+        ${gradeHtml}
       `;
       if (!s.locked) {
         card.addEventListener('click', () => {
           this.selectedSortieId = s.id;
           this.renderSortieCards();
+          document.querySelector('.sortie-card.selected')?.focus({preventScroll:true});
+          document.querySelector('.menu-panel').scrollTop = 0;
         });
       }
       grid.appendChild(card);
     }
   }
 
+  hangar() {
+    const best = Object.entries(this.loadBestGrades()).filter(([id,grade]) => ORDERS[id] && GRADE_RANK[grade]);
+    const points = best.length + best.filter(([,grade]) => grade === 'S').length;
+    let builds;
+    try { builds = JSON.parse(localStorage.getItem('rc_mods_v1')); } catch {}
+    return { points, builds: builds && typeof builds === 'object' && !Array.isArray(builds) ? builds : {} };
+  }
+
+  fitAircraft(id, slot = -1) {
+    const {points, builds} = this.hangar();
+    const base = AIRCRAFT_SPECS[id];
+    const levels = [0,1,2].map(i => [1,2].includes(builds[id]?.[i]) ? builds[id][i] : 0);
+    const used = () => levels.reduce((a,b)=>a+b,0);
+    if (used() > points) levels.fill(0);
+    if (slot >= 0) {
+      levels[slot] = levels[slot] === 2 || used() >= points ? 0 : levels[slot]+1;
+      builds[id] = levels;
+      try { localStorage.setItem('rc_mods_v1',JSON.stringify(builds)); } catch {}
+    }
+    this.game.setAircraft(id, {...base, acceleration: base.acceleration + levels[0]*0.08,
+      armour: base.armour - levels[1]*0.06, tank: base.tank + levels[2]*10 });
+    return levels;
+  }
+
+  briefing(id = this.game.spec.id, slot = -1) {
+    const s = CAMPAIGN_SORTIES.find(v => v.id === this.selectedSortieId);
+    const order = ORDERS[s.id];
+    const levels = this.fitAircraft(id,slot);
+    const spec = this.game.spec;
+    const left = this.hangar().points - levels.reduce((a,b)=>a+b,0);
+    const el = key => document.getElementById('ops-'+key);
+    el('meta').textContent = 'OPS / '+s.code+'   ·   '+s.weather.replaceAll('_',' ')+'   ·   '+s.startMode.replace('_',' ')+'   ·   FUEL '+(s.fuelStart ?? 100)+'%';
+    el('title').textContent = s.title;
+    el('route').innerHTML = s.phases.map(p=>'<li>'+p.label+'</li>').join('');
+    el('bonus').textContent = order ? '+10  /  '+order[2] : 'Practice freely. No campaign points.';
+    el('fit').textContent = order ? 'Recommended  /  '+AIRCRAFT_SPECS[order[0]].code+' · '+order[1] : 'Choose an aircraft';
+    el('fleet').replaceChildren(...Object.values(AIRCRAFT_SPECS).map(a=>{
+      const b = document.createElement('button');
+      b.setAttribute('aria-pressed',a.id===id);
+      b.innerHTML = '<b>'+a.code+'</b> '+a.name+'<br>'+a.ammoMissile+' MSL · '+a.abMaxKts+' KT<br>'+a.ammoGun+' GUN · '+a.ammoFlare+' FLR';
+      b.onclick = ()=>this.briefing(a.id);
+      return b;
+    }));
+    el('spec').textContent = spec.specialty+'  /  '+spec.missileSpeed+' m/s missile · '+Math.round(spec.maxRollRate*180/Math.PI)+'°/s roll';
+    el('points').textContent = 'REFIT  /  '+left+' PT FREE  ·  Each jet gets +1 per first clear, +1 per first S. Tap to upgrade or reset.';
+    el('mods').replaceChildren(...['Accel '+Math.round(spec.acceleration*100)+'%', 'Damage taken '+Math.round(spec.armour*100)+'%', 'Tank '+spec.tank+'%'].map((label,i)=>{
+      const b = document.createElement('button');
+      b.textContent = label+' · '+levels[i]+'/2';
+      b.disabled = !left && !levels[i];
+      b.onclick = ()=>this.briefing(id,i);
+      return b;
+    }));
+    const modal = document.getElementById('orders');
+    if (!modal.open) { modal.showModal(); modal.querySelector('.ops-body').scrollTop = 0; }
+  }
+
   bindUI() {
+    document.getElementById('ops-back').onclick = ()=>document.getElementById('orders').close();
+    document.getElementById('ops-go').onclick = ()=>{
+      document.getElementById('orders').close();
+      this.game.audio.unlock();
+      this.game.loadSortie(this.selectedSortieId,true);
+    };
+    document.getElementById('practice-final').onclick = () => {
+      this.game.audio.unlock();
+      this.game.startFinalPractice();
+    };
     document.getElementById('menu-btn-launch')?.addEventListener('click', () => {
       this.game.audio.unlock();
       this.closeSettings();
-      this.game.loadSortie(this.selectedSortieId, true);
+      this.briefing();
     });
     document.getElementById('menu-btn-settings')?.addEventListener('click', () => this.openSettings());
     document.getElementById('menu-mode-easy')?.addEventListener('click', () => this.setFlightMode('EASY'));
@@ -104,7 +188,7 @@ export class RedCeilingApp {
       btn.addEventListener('click', () => {
         const id = btn.getAttribute('data-aircraft');
         if (id && AIRCRAFT_SPECS[id]) {
-          this.game.setAircraft(id);
+          this.fitAircraft(id);
           this.syncAircraftUI(this.game.spec);
         }
       });
@@ -119,6 +203,7 @@ export class RedCeilingApp {
 
     document.getElementById('btn-resume')?.addEventListener('click', () => this.game.togglePause());
     document.getElementById('btn-restart-paused')?.addEventListener('click', () => {
+      if (this.game.practiceFinal) return this.game.startFinalPractice();
       this.closeSettings();
       this.game.loadSortie(this.game.currentSortie.id, true);
     });
@@ -129,6 +214,7 @@ export class RedCeilingApp {
     });
 
     document.getElementById('btn-debrief-retry')?.addEventListener('click', () => {
+      if (this.game.practiceFinal) return this.game.startFinalPractice();
       this.game.loadSortie(this.game.currentSortie.id, true);
     });
     document.getElementById('btn-debrief-menu')?.addEventListener('click', () => {
@@ -137,7 +223,9 @@ export class RedCeilingApp {
     document.getElementById('btn-debrief-next')?.addEventListener('click', () => {
       const next = SORTIE_NEXT_MAP[this.game.currentSortie.id] ?? 'free-flight';
       this.selectedSortieId = next;
-      this.game.loadSortie(next, true);
+      this.game.loadSortie(next, false);
+      this.renderSortieCards();
+      this.briefing();
     });
 
     document.getElementById('btn-settings-close')?.addEventListener('click', () => this.closeSettings());
@@ -340,6 +428,12 @@ export class RedCeilingApp {
     const enabled = Boolean(sim?.controls?.settings?.takeoffGuide);
     chk.classList.toggle('rolling', state === 'CATAPULT_ROLL');
     if (enabled && state === 'DECK_READY') {
+      const touch = sim.controls.shouldShowTouchUI();
+      const row = (id, msg) => { document.getElementById(id).lastChild.textContent = msg; };
+      row('chk-thr', touch ? 'SLIDE RIGHT THROTTLE TO 85%+' : 'THROTTLE 85%+  [SHIFT]');
+      row('chk-cat', touch ? 'TAP CATAPULT LAUNCH' : 'FIRE CATAPULT  [SPACE]');
+      row('chk-rot', touch ? 'PULL LEFT STICK DOWN TO CLIMB' : 'HOLD S TO CLIMB TO 10°');
+      chkStrip.textContent = touch ? 'PULL LEFT STICK DOWN · CLIMB 10°' : 'HOLD S · CLIMB 10°';
       chk.classList.remove('hidden');
       chkFull.classList.remove('hidden');
       chkStrip.classList.add('hidden');
@@ -356,12 +450,18 @@ export class RedCeilingApp {
 
   handleStateChange(state, sim) {
     const sortieLabel = document.getElementById('hud-sortie-label');
-    if (sortieLabel) sortieLabel.textContent = `${sim.currentSortie.code} // ${sim.currentSortie.title}`;
+    if (sortieLabel) sortieLabel.textContent = sim.practiceFinal ? 'CV-14 // PRACTICE' : `${sim.currentSortie.code} // ${sim.currentSortie.title}`;
+    if (state === 'MENU') document.getElementById('radio-banner').classList.add('hidden');
 
     document.getElementById('menu-overlay')?.classList.toggle('hidden', state !== 'MENU');
     document.getElementById('pause-overlay')?.classList.toggle('hidden', state !== 'PAUSED');
     document.getElementById('debrief-overlay')?.classList.toggle('hidden', state !== 'LANDED' && state !== 'CRASHED');
 
+    if (state === 'PAUSED') {
+      document.getElementById('pause-sortie-info').textContent = sim.practiceFinal
+        ? 'CV-14 / 1.2 KM FINAL / Gear and flaps down. Hold 140-160 KT, follow the green gates and aim for two red and two white lights.'
+        : sim.currentSortie.title + ' / ' + (sim.mission.getCurrentPhase()?.label ?? 'Return to base');
+    }
     this.updateChecklistVisibility(state, sim);
 
     if (state === 'LANDED' || state === 'CRASHED') {
@@ -376,7 +476,8 @@ export class RedCeilingApp {
   loadBestGrades() {
     try {
       const raw = globalThis.localStorage?.getItem(GRADES_KEY);
-      return raw ? JSON.parse(raw) : {};
+      const data = raw && JSON.parse(raw);
+      return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
     } catch {
       return {};
     }
@@ -402,7 +503,8 @@ export class RedCeilingApp {
     const card = document.querySelector('.debrief-card');
     const isCrash = report.outcome === 'CRASHED';
     const isMissionSuccess = Boolean(report.missionSuccess && !isCrash);
-    if (isMissionSuccess && report.grade && !this.game.isStagedShot) {
+    const before = this.hangar().points;
+    if (isMissionSuccess && report.grade && !this.game.isStagedShot && !this.game.practiceFinal) {
       this.saveBestGrade(this.game.currentSortie.id, report.grade);
     }
     card?.classList.toggle('crashed', isCrash || !isMissionSuccess);
@@ -426,7 +528,7 @@ export class RedCeilingApp {
         ? 'BLACK-BOX CRASH ANALYSIS'
         : isMissionSuccess
           ? `${report.surface} RECOVERY TELEMETRY`
-          : `${report.surface} — EARLY RETURN`;
+          : report.title.includes('EARLY RTB') ? 'OBJECTIVES INCOMPLETE' : 'RECOVERY INCOMPLETE';
     }
     const title = document.getElementById('debrief-title');
     if (title) title.textContent = report.title;
@@ -442,6 +544,13 @@ export class RedCeilingApp {
       }
     }
 
+    const lines = document.getElementById('score-lines');
+    lines.textContent = isMissionSuccess
+      ? report.score+' PTS  /  '+Object.entries(report.points).map(([k,v])=>k+' '+(v>=0?'+':'')+v).join(' · ')
+        +'\nS ≥92   A ≥82   B ≥70   C <70'+(report.challenge ? '\n'+(report.points.Bonus ? '✓ ' : '○ ')+report.challenge : '')
+      : isCrash ? 'MIA  /  Aircraft lost. Recover safely to earn a grade.' : 'INC  /  Complete all objectives and required recovery to earn a grade.';
+    const earned = this.hangar().points - before;
+    if (earned > 0) lines.textContent += '\n+'+earned+' REFIT PT PER JET · Spend in Mission Brief';
     const stats = document.getElementById('debrief-stats');
     if (stats) {
       const cells = [
@@ -460,7 +569,7 @@ export class RedCeilingApp {
     }
 
     // Only unlock NEXT SORTIE when the sortie's mission objectives were actually completed!
-    document.getElementById('btn-debrief-next')?.classList.toggle('hidden', !isMissionSuccess);
+    document.getElementById('btn-debrief-next')?.classList.toggle('hidden', !isMissionSuccess || this.game.practiceFinal);
   }
 
   showRadio(callsign, text) {
@@ -471,7 +580,7 @@ export class RedCeilingApp {
     if (this.game.state === 'LANDED' || this.game.state === 'CRASHED') return;
 
     cs.textContent = callsign;
-    txt.textContent = text;
+    txt.textContent = this.game.controls.shouldShowTouchUI() ? text.replace('hit SPACE', 'tap CATAPULT') : text;
     banner.classList.remove('hidden');
     clearTimeout(this.radioTimeout);
     this.radioTimeout = setTimeout(() => banner.classList.add('hidden'), 6500);

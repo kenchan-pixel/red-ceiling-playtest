@@ -848,6 +848,45 @@ body.touch-ui .touch-legend {
   border-top: 1px solid rgba(142, 170, 194, 0.16);
 }
 
+/* Flight deck briefing */
+.menu-overlay .menu-panel {background:#081522f5;border:1px solid #658ca566;box-shadow:0 20px 70px #0009; padding:clamp(10px,2vw,22px)}
+.menu-panel .menu-header {position:relative;isolation:isolate;overflow:hidden;padding:14px;background:linear-gradient(95deg,#0d1c31 16%,#366983 66%,#fc936d);border-radius:5px;border-bottom:2px solid #fe4659}
+.menu-header::before,.menu-header::after {content:"";position:absolute;inset:0;z-index:-1;pointer-events:none}
+.menu-header::before {background:radial-gradient(circle at 68% 55%,#fff8ce 0 3%,#ffbd8280 3.2%,transparent 17%),repeating-linear-gradient(0deg,#fff1 0 1px,transparent 1px 21px)}
+.menu-header::after {background:linear-gradient(155deg,#142939 50%,#c1e3ed 50% 54%,#42637a 54% 62%,#122b42 62%);clip-path:polygon(0 100%,35% 96%,46% 53%,49% 62%,57% 23%,64% 74%,68% 65%,72% 81%,83% 35%,92% 65%,100% 26%,100% 100%)}
+.menu-panel .aircraft-badge {background:#051622e8}
+.menu-panel .menu-title {font-style:italic;letter-spacing:.045em;text-shadow:0 3px 8px #04101f88}
+.menu-panel .menu-subtitle {color:#b7d1e1;font: bold 11px monospace;letter-spacing:.12em}
+.flight-brief {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;background:linear-gradient(100deg,#153744,#102234);border-left:3px solid #58f9cf;margin:8px 0 12px}
+.flight-brief b,.flight-school b {color:#64f8cc;font: bold 14px monospace;letter-spacing:.06em}
+.flight-brief p,.flight-school p {margin:4px 0 0;color:#e0edf8;font:14px/1.4 system-ui}
+.flight-brief button {flex:none;color:#ffd494;border-color:#eeb87788}
+.menu-panel .sortie-grid {grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.menu-panel .sortie-card {min-height:0;background:linear-gradient(110deg,#122537,#0b1929);border-radius:4px;padding:10px 12px}
+.menu-panel .sortie-card.selected {border-color:#67ffda;background:#134039;box-shadow:inset 3px 0 #62ffd6}
+.menu-panel .sortie-card:hover {border-color:#87d4eb}
+.menu-panel .sortie-card-title {margin:5px 0 0;font-size:clamp(12px,1.42vw,16px)}
+.flight-school {color:#a8c5dc;font:bold 12px monospace;margin-bottom:8px}
+.flight-school summary {cursor:pointer;padding:9px 0}
+.flight-school section {display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding-bottom:10px}
+.flight-school b {display:block;margin-bottom:4px}
+@media(max-width:620px){
+  .menu-panel .sortie-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .menu-panel .sortie-card-top span:nth-child(2) {display:none}
+  .flight-brief {display:block}.flight-brief button {margin-top:8px}
+  .flight-school section {display:block}.flight-school p {margin-bottom:12px}
+}
+@media(max-height:500px){
+  .menu-overlay .menu-panel {padding:7px 10px}
+  .menu-panel .menu-header {padding:5px 9px;margin-bottom:4px}
+  .flight-brief {padding:6px 9px;margin:4px 0 6px}
+  .flight-brief p {font-size:12px;line-height:1.25}
+  .menu-panel .sortie-card {padding:6px 8px}
+  .menu-panel .sortie-card-top {font-size:9px}
+  .debrief-card .debrief-actions {position:static;flex-wrap:nowrap;gap:4px;padding:4px 0}
+  .debrief-card .debrief-actions button {flex:1;min-width:0;padding:7px 3px;font-size:10px;letter-spacing:0}
+  .debrief-card .stat-value {font-size:11px;white-space:nowrap}
+}
 /* Mobile Touch Controls: Left Stick + Right Edge Throttle/AB/BRK + Right Tactical Cluster */
 .touch-controls {
   position: fixed;
@@ -1362,4 +1401,46 @@ body.touch-ui .touch-legend {
   .tbtn-sm { padding: 5px 6px; font-size: 8px; }
   .tbtn-lg { min-width: 68px; min-height: 44px; padding: 10px 12px; font-size: 11px; border-radius: 10px; }
   .tbtn-xl { min-width: 84px; min-height: 44px; padding: 10px 14px; font-size: 12px; border-radius: 10px; }
+}
+
+#orders{margin:auto;padding:0;width:min(690px,96vw);max-width:96vw;max-height:94dvh;background:linear-gradient(150deg,#16374a,#071522 55%);color:#f0faff;border:1px solid #50899c;border-top:3px solid #57fbd1;border-radius:12px;font:14px/1.4 system-ui}
+#orders[open]{display:flex;flex-direction:column}
+#orders::backdrop{background:#020a14db}
+.ops-body{padding:18px 22px;overflow:auto;touch-action:pan-y}
+#ops-meta,#ops-points,#score-lines{color:#7af3d5;font: bold 13px/1.5 Consolas,monospace;white-space:pre-line}
+#ops-title{font:900 clamp(20px,4vw,32px)/1.1 system-ui;margin:5px 0 12px}
+#ops-route{padding:0;margin:0;list-style:none;counter-reset:leg}
+#ops-route li{counter-increment:leg;font:bold 14px/1.5 Consolas,monospace}
+#ops-route li:before{content:'0' counter(leg) '  /  ';color:#79d5ff;white-space:pre}
+#ops-bonus{background:#ffc57012;color:#ffcf86;border-left:3px solid;padding:6px 10px;margin:10px 0}
+#ops-fleet,#ops-mods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:7px}
+#orders button{cursor:pointer;touch-action:manipulation}
+#ops-fleet button,#ops-mods button{background:#102738;border:1px solid #52788e;border-radius:6px;color:#d5eaf8;font:12px/1.6 Consolas,monospace;padding:7px 3px}
+#ops-fleet b{font-size:16px}
+#ops-fleet [aria-pressed=true],#ops-mods button:enabled{color:#71ffda;background:#103f42;border-color:#59edc8}
+#ops-spec{margin:8px 0 14px;color:#b2d6e7}
+.ops-actions{display:flex;gap:10px;padding:10px 20px;background:#071421;border-top:1px solid #355362}
+#ops-go{flex:1}
+#score-lines{font-size:12px;margin:6px 0;overflow-wrap:anywhere}
+@media(max-width:540px),(max-height:500px){.ops-body{padding:10px 12px;font-size:12px}#ops-route li,#ops-points,#ops-meta{font-size:11px}#ops-fleet button,#ops-mods button{font-size:10px}#ops-fleet b{display:block}.ops-actions{padding:6px 12px}#score-lines{font-size:10px}}
+
+@media(min-width:630px) and (max-height:510px){
+ #orders{width:min(850px,96vw)}
+ .ops-body{display:grid;grid-template-columns:38% 1fr;column-gap:16px;align-items:start}
+ #ops-meta,#ops-title,#ops-route,#ops-bonus{grid-column:1}
+ #ops-fit,#ops-fleet,#ops-spec,#ops-points,#ops-mods{grid-column:2}
+ #ops-fit{grid-row:1}#ops-fleet{grid-row:2/4}#ops-spec{grid-row:4}#ops-points{grid-row:5}#ops-mods{grid-row:6}
+ #ops-bonus,#ops-spec{margin:5px 0}#ops-fleet b{display:inline}
+ .debrief-card .debrief-actions{position:sticky;bottom:0;background:#0b1c2b}
+ .debrief-card .debrief-stats{margin-bottom:6px}
+}
+
+@media(max-height:510px) and (orientation:landscape){
+ .debrief-card{padding:7px 10px 0;touch-action:pan-y}
+ .debrief-card .debrief-actions{position:static}
+ .debrief-hero-row{margin-bottom:3px}
+ .debrief-card .debrief-hero-grade{font-size:24px;min-width:42px;height:38px;padding:3px}
+ .debrief-card .debrief-hero-wire{font-size:15px}
+ .debrief-card .stat-box{padding:3px}
+ .debrief-card #score-lines{line-height:1.3;margin:3px 0}
 }
