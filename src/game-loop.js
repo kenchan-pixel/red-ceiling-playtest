@@ -1,24 +1,27 @@
-import { Hangar } from './hangar.js';
-import { ORDERS } from './missions-data.js';
 // Fixed 60Hz game loop, state machine, ACES Filmic sRGB WebGL renderer,
 // hull destruction handling, mission success separation, modal pause, and smooth camera handoff.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { FlightPhysics } from './aerodynamics.js';
-import { SystemsManager } from './damage-fuel.js';
+import { AirframeDamageAndFuel } from './damage-fuel.js';
+import { FlightRecorder } from './flight-recorder.js';
+import { CRASH_REASONS, RunwayLandingSystem } from './runway-landing.js';
+import { AIRCRAFT_SPECS, getSortieById, M_TO_FT, ORDERS, WEATHER_PRESETS } from './missions-data.js';
+import { MissionController } from './missions.js';
+import { SUPPORT_ORDERS } from './wingman.js';
 import { FlightControls } from './flight-controls.js';
 import { CockpitInstruments } from './cockpit-instruments.js';
 import { CameraRig } from './camera-rig.js';
 import { AudioSynth } from './audio-synth.js';
-import { CRASH_REASONS, RunwayLandingSystem } from './runway-landing.js';
-import { MissionController } from './missions.js';
+import { Hangar } from './hangar.js';
 import { createPlayerAircraftMesh } from './aircraft-mesh.js';
+import { defensiveFan } from './impact-effects.js';
 import { AtmosphereSystem } from './atmosphere.js';
+import { weatherForSortie } from './theatre-landscapes.js';
 import { getRearMirrorRect, HudOverlay } from './hud-overlay.js';
-import { AIRCRAFT_SPECS, getSortieById, M_TO_FT, WEATHER_PRESETS } from './missions-data.js';
 import { GEAR_CLEARANCE, getCarrierDeckInfo, WorldTerrain } from './terrain-generator.js';
 
-export class FlightGameLoop {
+class FlightGameLoop {
   constructor(glCanvas, hudCanvas, hooks = {}) {
     this.glCanvas = glCanvas;
     this.hudCanvas = hudCanvas;
@@ -58,9 +61,10 @@ export class FlightGameLoop {
     this.controls = new FlightControls();
     this.controls.attach(glCanvas);
     this.physics = new FlightPhysics(this.spec);
-    this.systems = new SystemsManager(this.spec);
+    this.systems = new AirframeDamageAndFuel(this.spec);
     this.landing = new RunwayLandingSystem();
     this.mission = new MissionController(this.scene);
+    this.recorder = new FlightRecorder();
     this.audio = new AudioSynth();
 
     this.state = 'MENU';
@@ -209,7 +213,8 @@ export class FlightGameLoop {
   loadSortie(sortieId, startImmediately = true) {
     this.camera.clearViewOffset();
     this.currentSortie = getSortieById(sortieId);
-    const weather = WEATHER_PRESETS[this.currentSortie.weather] ?? WEATHER_PRESETS.ARCTIC_DAWN;
+    this.terrain.selectTheatre(this.currentSortie.campaign?.sector);
+    const weather = weatherForSortie(this.currentSortie,WEATHER_PRESETS[this.currentSortie.weather] ?? WEATHER_PRESETS.ARCTIC_DAWN);
     this.atmosphere.applyWeather(weather);
     this.terrain.applyWaterTheme(weather);
     this.physics.crosswindX = weather.crosswindX ?? 0;
@@ -218,6 +223,7 @@ export class FlightGameLoop {
     this.arrestSpeed = 0;
     this.landing.reset();
     this.mission.loadSortie(this.currentSortie);
+    this.recorder.reset();
     this.systems.reset(this.currentSortie.fuelStart ?? 100);
     this.cameraRig.shake = 0;
     this.elapsedSec = 0;
@@ -232,7 +238,9 @@ export class FlightGameLoop {
     this.controls.setModalOpen(false);
     this.clearWarnings();
 
-    if (this.currentSortie.id === 'sortie-12') this.systems.hullPct = 61;
+    if (this.currentSortie.damaged) this.systems.startDamaged();
+    if (this.currentSortie.reconOnly) this.systems.ammoGun=this.systems.ammoMissile=0;
+    if (this.currentSortie.navOut) this.systems.subsystems.radar=0;
     if (startImmediately && this.currentSortie.startMode === 'AIRBORNE' && this.currentSortie.startState) {
       const st = this.currentSortie.startState;
       this.physics.setState({
@@ -241,12 +249,14 @@ export class FlightGameLoop {
         z: st.z,
         headingDeg: st.headingDeg ?? 0,
         speedKts: st.speedKts ?? 340,
-        gearDown: false,
-        flapsDown: false,
+        gearDown: !!this.currentSortie.configured,
+        flapsDown: !!this.currentSortie.configured,
+        pitchDeg: this.currentSortie.configured ? -3.8 : 0,
       });
       this.landing.recordPrevPos(this.physics.position);
-      this.controls.resetFlightInputs(0.76, false);
-      this.physics.throttle = 0.76;
+      const trim=this.currentSortie.configured ? .2 : this.currentSortie.special||st.speedKts<310?Math.min(1,(st.speedKts/this.spec.milMaxKts)**2):.76;
+      this.controls.resetFlightInputs(trim, false);
+      this.physics.throttle = trim;
       this.physics.afterburner = false;
       this.physics.airbrake = false;
       this.state = startImmediately ? 'FLYING' : 'MENU';
@@ -270,8 +280,12 @@ export class FlightGameLoop {
   }
 
   breakStorm() {
-    this.atmosphere.applyWeather(WEATHER_PRESETS.ARCTIC_DAWN);
-    this.terrain.applyWaterTheme(WEATHER_PRESETS.ARCTIC_DAWN);
+    // The last squall clears as the sun comes through the notch north of CV-14.
+    const firstLight={...WEATHER_PRESETS.ARCTIC_DAWN,
+      sunDir:[-.019,.032,-1],sunColor:'#ff9850',horizon:'#f57964',mid:'#425fa2',
+      fogColor:'#97a5b8',rimIntensity:1.34,waterShallow:'#217083',hemiGround:'#36536a',cloudOpacity:.48};
+    this.atmosphere.applyWeather(firstLight);
+    this.terrain.applyWaterTheme(firstLight);
     this.physics.crosswindX = 0;
   }
 
@@ -360,11 +374,21 @@ export class FlightGameLoop {
   }
 
   finishEndedState(outcomeReport) {
+    // Preserve the return configuration for the orbit camera, even when
+    // ground service has already replenished the next sortie's inventory.
+    if(outcomeReport.outcome==='CRASHED')this.recorder.sample(this,true);
+    outcomeReport.missilesLeft=this.systems.ammoMissile;
+    outcomeReport.isolated=this.systems.engineIsolated;
+    outcomeReport.engineDamage=100-this.systems.subsystems.engine;
     const order = ORDERS[this.currentSortie.id];
     if (outcomeReport.missionSuccess && order && !this.practiceFinal) {
+      outcomeReport.chain=this.mission.bestChain;
       const earned = order[3](this, outcomeReport);
       Object.assign(outcomeReport, this.landing.scoreRecovery(outcomeReport.wire, outcomeReport, this.systems, earned));
       outcomeReport.challenge = order[2];
+      if(this.mission.trialTime!==null)outcomeReport.challenge=this.mission.trialTime.toFixed(2)+' s / 35 s  ·  Gold −'+this.mission.trialCredit+' s';
+      if(this.currentSortie.id==='sortie-13')outcomeReport.challenge+=' · '+this.mission.contactBreaks+' breaks';
+      if(this.currentSortie.id==='sortie-14')outcomeReport.challenge+=' · '+this.mission.dropMisses+' misses';
     }
     this.lastOutcome = outcomeReport;
     this.state = outcomeReport.outcome;
@@ -381,7 +405,7 @@ export class FlightGameLoop {
       this.arrestSpeed = outcomeReport.wire ? outcomeReport.iasKts * 0.514444 : 0;
       this.audio.playArrest();
       this.systems.refuelAndRepair();
-    } else {
+    } else if (!outcomeReport.assetLost) {
       this.audio.playExplosion();
       this.mission.spawnExplosion(this.physics.position, 1.8);
     }
@@ -396,18 +420,19 @@ export class FlightGameLoop {
       title: carrierLost ? 'CV-14 LOST' : this.systems.hitCause || CRASH_REASONS.AIRFRAME_DESTROYED,
       detail: carrierLost ? "A strike reached the deck. Intercept the red threats before they cross CV-14." : `Airframe integrity reached 0% (${this.systems.hitCause || 'structural failure'}).`,
       grade: 'MIA',
-      surface: 'IN-FLIGHT BREAKUP',
+      assetLost: carrierLost,
+      surface: carrierLost ? 'FLEET DEFENCE FAILED' : 'IN-FLIGHT BREAKUP',
       iasKts: Math.round(p.iasKts),
       sinkRateMs: Number(p.sinkRateMs.toFixed(1)),
       rollDeg: Number(p.rollDeg.toFixed(1)),
       altFt: Math.round(p.altitudeFt),
       gearDown: p.gearDown,
       fuelPct: Math.round(this.systems.fuelPct),
-      hullPct: 0,
+      hullPct: carrierLost ? Math.round(this.systems.hullPct) : 0,
       ringsCleared: this.mission.ringsCleared,
       kills: this.mission.kills,
       timeSec: Math.round(this.elapsedSec),
-      coachTip: carrierLost ? 'Turn back toward CV-14 after the first wave. Prioritise the missiles.' : this.systems.hitCause === 'STRUCTURAL OVER-G'
+      coachTip: carrierLost ? 'Keep fleet attackers ahead of you. Prioritise BOMBER and MISSILE tags over escorts.' : this.systems.hitCause === 'STRUCTURAL OVER-G'
         ? 'Ease stick pull below 8.8 G — manage corner speed (310–370 KTS) to prevent airframe fatigue.'
         : 'Stay below the radar ceiling, pop flares (X) on missile lock, and break hard across threat bearing.',
     };
@@ -430,7 +455,7 @@ export class FlightGameLoop {
       this.controls.clearActions();
       if (this.state !== 'MENU') return;
       this.atmosphere.update(dt, this.camera.position);
-      this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission.forceRedCeilingGlow, Boolean(this.controls.settings.landingGuide));
+      this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission, Boolean(this.controls.settings.landingGuide));
       if (this.state === 'MENU') {
         {
           this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
@@ -454,10 +479,15 @@ export class FlightGameLoop {
     if (this.controls.consumeAction('camera')) this.toggleCamera();
     if (this.controls.consumeAction('toggleMode')) this.toggleFlightMode();
     if (this.controls.consumeAction('padlock')) {
-      this.setCameraMode(this.cameraRig.mode === 'padlock' ? 'chase' : 'padlock');
+      if(this.hasKillCamera())this.mission.lastSplash.dismiss();
+      else this.setCameraMode(this.cameraRig.mode === 'padlock' ? 'chase' : 'padlock');
     }
 
     const input = this.controls.sample(dt);
+    if(this.currentSortie.gusts) {
+      const t=this.elapsedSec;
+      this.physics.crosswindX=5.2+3.8*Math.sin(t*.76)+1.9*Math.sin(t*1.81);
+    }
     this.lookBackHeld = Boolean(input.lookBack);
 
     if (this.controls.consumeAction('gear') && !this.landing.rollout && (this.state === 'FLYING' || this.state === 'DECK_READY')) {
@@ -468,6 +498,16 @@ export class FlightGameLoop {
       this.physics.flapsDown = !this.physics.flapsDown;
     }
     if (this.controls.consumeAction('cycleTarget')) this.mission.cycleTarget();
+    for(let i=0;i<SUPPORT_ORDERS.length;i++){
+      if(this.controls.consumeAction('wing'+(i+1))&&this.state==='FLYING'){
+        this.mission.wingman?.command(SUPPORT_ORDERS[i],this);
+      }
+    }
+    if(this.controls.consumeAction('isolate') && this.state==='FLYING' && this.systems.isolateFeed()){
+      this.controls.setAfterburner(false);
+      this.physics.afterburner=false;
+      this.pushRadio('ENGINE 2','Fuel isolated. Right engine off. No afterburner. Trim left with rudder.');
+    }
     if (this.controls.consumeAction('flare') && this.state === 'FLYING') {
       this.mission.spawnFlareBurst(this.physics, this.systems, this.audio);
     }
@@ -526,15 +566,15 @@ export class FlightGameLoop {
         this.landing.launchGraceTimer > 0 && !this.landing.rotationAchieved,
       );
       this.systems.update(dt, this.physics, true);
+      this.recorder.sample(this);
 
-      if (this.systems.hullPct < 65) {
+      if (this.systems.hullPct < 65 || this.systems.fuelLeakRate>0) {
         this.fxSmokeTimer += dt;
-        if (this.fxSmokeTimer >= 0.1) {
+        if (this.fxSmokeTimer >= (this.systems.engineIsolated?.26:.065)) {
           this.fxSmokeTimer = 0;
-          const right = this.physics.getRightVector(new THREE.Vector3());
-          const dmgPos = this.physics.position.clone().addScaledVector(right, 1.3).add(new THREE.Vector3(0, 0.2, 4.5));
-          const col = this.systems.hullPct < 35 ? '#ff7b3b' : '#4a535c';
-          this.mission.spawnSmokePuff(dmgPos, col, this.systems.hullPct < 35 ? 2.1 : 1.7, 1.8);
+          const dmgPos = new THREE.Vector3(.85,.27,6.75).applyQuaternion(this.physics.quaternion).add(this.physics.position);
+          const col = this.systems.engineIsolated ? '#7e8794' : this.systems.hullPct < 35 ? '#4c3330' : '#424756';
+          this.mission.spawnSmokePuff(dmgPos,col,this.systems.engineIsolated?1:3.4,this.systems.engineIsolated?.6:1.9,this.mission.ashTex);
         }
       }
 
@@ -552,7 +592,7 @@ export class FlightGameLoop {
       }
 
       this.warnings.stall = this.physics.stalling;
-      this.warnings.redCeiling = Boolean(this.mission.radarCeilingFt && this.physics.altitudeFt > this.mission.radarCeilingFt);
+      this.warnings.redCeiling = Boolean(this.mission.radarCeilingFt && !this.mission.radarMasked && this.physics.altitudeFt > this.mission.radarCeilingFt);
       this.warnings.lowAlt = this.physics.radarAltFt < 85 && !this.physics.gearDown;
       this.warnings.missileInbound = this.mission.missileInbound;
 
@@ -578,6 +618,12 @@ export class FlightGameLoop {
               contact.grade = 'INC';
               contact.detail = `Safe recovery at ${contact.surface}, but mission incomplete. ${this.mission.getRemainingObjectivesText()}`;
               contact.coachTip = 'Complete all active sortie objectives before recovering, or divert only when fuel requires.';
+            } else if (activePhase?.requiredSite==='airbase' && contact.surface!=='BOREAL AIRBASE'){
+              contact.missionSuccess=false;
+              contact.grade='INC';
+              contact.title='DIVERTED TO THE CARRIER';
+              contact.detail='Your aircraft is safe. The squadron needs it on the northern runway.';
+              contact.coachTip='Follow the northern runway beacon to complete the flight.';
             } else if ((activePhase?.requiredSite === 'carrier' || this.practiceFinal) && contact.surface !== 'CV-14 BOREALIS') {
               contact.missionSuccess = false;
               contact.title = 'WRONG RECOVERY SITE';
@@ -603,7 +649,7 @@ export class FlightGameLoop {
         this.physics.position.y = this.terrain.getLiveDeckY(this.physics.position.z) + GEAR_CLEARANCE;
       }
       this.mission.updateEffects(dt);
-      if (this.state === 'CRASHED' && Math.random() < 0.25) {
+      if (this.state === 'CRASHED' && !this.lastOutcome?.assetLost && Math.random() < 0.25) {
         this.mission.spawnSmokePuff(
           this.physics.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 4, 2, (Math.random() - 0.5) * 4)),
           '#2b323a',
@@ -614,10 +660,11 @@ export class FlightGameLoop {
     }
 
     this.syncPlayerMesh(input);
+    this.hooks.onCommands?.(this);
     this.cockpit.update(this, dt);
     this.cameraRig.update(dt, this);
     this.atmosphere.update(dt, this.camera.position);
-    this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission.forceRedCeilingGlow, Boolean(this.controls.settings.landingGuide));
+    this.terrain.update(dt, this.physics.position, this.mission.radarCeilingFt, this.mission, Boolean(this.controls.settings.landingGuide));
     this.audio.updateContinuous(this.state, this.physics, this.warnings);
   }
 
@@ -649,12 +696,23 @@ export class FlightGameLoop {
       airbrake: this.physics.airbrake,
       wingVortex: this.physics.wingVortex,
       wingSweepDeg: this.physics.wingSweepDeg,
-      ammoMissile: this.systems.ammoMissile,
+      ammoMissile: this.lastOutcome?.missilesLeft ?? this.systems.ammoMissile,
+      engineIsolated: this.lastOutcome?.isolated ?? this.systems.engineIsolated,
+      engineDamage: this.lastOutcome?.engineDamage ?? (100-this.systems.subsystems.engine),
       radarAltFt: this.physics.radarAltFt,
     }, this.fixedDt);
   }
 
+  hasKillCamera() {
+    const m=this.mission,p=this.physics;
+    if(!m.lastSplash?.showing || !this.controls.settings.rearMirror || this.hud.width<850 ||
+      this.isTouchVisible() || this.lookBackHeld || this.state!=='FLYING' ||
+      p.gearDown || m.missileInbound || p.radarAltFt<100) return false;
+    return !m.enemies.some(e=>e.alive && e.mesh.root.position.distanceToSquared(p.position)<650*650);
+  }
+
   shouldRenderRearMirror() {
+    if(this.hasKillCamera())return true;
     const baseOk = (
       this.cameraRig.mode === 'cockpit' &&
       Boolean(this.controls.settings.rearMirror) &&
@@ -694,7 +752,11 @@ export class FlightGameLoop {
       const yBottom = Math.max(0, Math.round(this.hud.height - rect.y - rect.h));
       const prevCockpitVis = this.cockpit.root.visible;
       this.cockpit.root.visible = false;
-      this.cameraRig.updateRearCamera(this.rearCamera, this);
+      if(this.hasKillCamera())this.mission.lastSplash.track(this.rearCamera);
+      else {
+        this.rearCamera.fov=74;
+        this.cameraRig.updateRearCamera(this.rearCamera, this);
+      }
       this.rearCamera.aspect = rect.w / rect.h;
       this.rearCamera.updateProjectionMatrix();
 
@@ -712,13 +774,12 @@ export class FlightGameLoop {
     if (this.isTouchVisible()) this.hooks.onTouchStatusTick?.(this);
   }
 
-  // Deterministic frozen live-3D showcase scenes for ?shot=1..4 (100% real engine + real HUD + zero localStorage pollution).
+  // Fixed states use the live scene, instruments, damage and flight model.
   stageScreenshot(shotId) {
     if (shotId === '1') {
       this.loadSortie('sortie-01', true);
       this.isStagedShot = true;
       this.state = 'FLYING';
-      this.mission.forceRedCeilingGlow = true;
       this.physics.setState({
         x: -40,
         y: 136,
@@ -731,11 +792,11 @@ export class FlightGameLoop {
         flapsDown: false,
       });
       this.landing.recordPrevPos(this.physics.position);
-      this.controls.resetFlightInputs(0.78, true);
-      this.physics.throttle = 0.78;
+      this.controls.resetFlightInputs(0.92, true);
+      this.physics.throttle = 0.92;
       this.physics.afterburner = true;
       this.physics.wingVortex = 0.72;
-      this.physics.gLoad = 3.8;
+      this.physics.gLoad = 6.9;
       this.systems.fuelPct = 78;
       this.systems.hullPct = 100;
       this.atmosphere.time = 1.4;
@@ -746,127 +807,106 @@ export class FlightGameLoop {
       };
       this.setCameraMode('chase');
     } else if (shotId === '2') {
-      this.loadSortie('sortie-03', true);
-      this.isStagedShot = true;
-      this.state = 'FLYING';
-      this.mission.phaseIndex = 1;
-      this.mission.startCurrentPhase();
-      this.mission.rings.forEach((r) => { r.mesh.visible = false; });
-      this.mission.radarCeilingFt = 900;
-      this.mission.forceRedCeilingGlow = false;
-      this.physics.setState({
-        x: -468,
-        y: 76,
-        z: -6888,
-        headingDeg: 8,
-        pitchDeg: -5.5,
-        rollDeg: -31,
-        speedKts: 368,
-        gearDown: false,
-        flapsDown: false,
-      });
-      this.landing.recordPrevPos(this.physics.position);
-      this.controls.resetFlightInputs(0.92, true);
-      this.physics.throttle = 0.92;
-      this.physics.afterburner = true;
-      this.physics.wingVortex = 0.76;
-      this.physics.gLoad = 4.8;
-      this.systems.fuelPct = 54;
-      this.systems.hullPct = 92;
-      this.systems.subsystems.fuelSys = 62;
-      this.systems.subsystems.engine = 82;
-      this.systems.fuelLeakRate = 0.08;
-      this.atmosphere.time = 2.0;
-
-      const radar = this.mission.strikeTargets[0];
-      if (radar) {
-        radar.hp = 45;
-        this.mission.selectedTarget = radar;
-        this.mission.lockedTarget = radar;
-        this.mission.lockProgress = 1.0;
-        this.mission.seekerLocked = true;
-        const rTop = radar.mesh.position.clone().add(new THREE.Vector3(0, 18, 0));
-        const blastPos = radar.mesh.position.clone().add(new THREE.Vector3(15, 16, 6));
-        this.mission.spawnExplosion(blastPos, 1.55);
-        this.mission.spawnSmokePuff(blastPos.clone().add(new THREE.Vector3(2, 13, -2)), '#2e2934', 6.2, 4.4);
-
-        // Live player IR missile with continuous smoke ribbon streaking toward RADAR-ALPHA.
-        const mPos = new THREE.Vector3(-456, 62, -6932);
-        const mDir = rTop.clone().sub(mPos).normalize();
-        const mMesh = this.mission.buildMissileMesh(true);
-        mMesh.position.copy(mPos);
-        mMesh.lookAt(mPos.clone().add(mDir));
-        mMesh.rotateY(Math.PI);
-        this.mission.group.add(mMesh);
-        const pTrail = this.mission.createMissileTrail('#ffe8b8', 1.35);
-        const pPts = [];
-        for (let i = 0; i < 12; i++) {
-          pPts.push(mPos.clone().addScaledVector(mDir, -i * 6.5));
-        }
-        pTrail.seedPoints(pPts);
-        this.mission.missiles.push({
-          mesh: mMesh,
-          trail: pTrail,
-          velocity: mDir.multiplyScalar(420),
-          speed: 420,
-          turnRate: 3.1,
-          life: 6.0,
-          fromPlayer: true,
-          target: radar,
-          smokeTimer: 0,
-        });
+      this.loadSortie('sortie-01',true);
+      this.isStagedShot=true;
+      this.state='FLYING';
+      const m=this.mission;
+      m.phaseIndex=1;
+      m.startCurrentPhase();
+      m.rings.forEach(r=>{r.mesh.visible=false;r.passed=true});
+      m.ringsCleared=m.rings.length;
+      this.physics.setState({x:0,y:186,z:-5970,headingDeg:0,pitchDeg:3,rollDeg:38,speedKts:359,gearDown:false,flapsDown:false});
+      this.controls.resetFlightInputs(1,true);
+      this.physics.throttle=1;
+      this.physics.afterburner=true;
+      this.physics.wingVortex=1;
+      this.physics.gLoad=6.4;
+      this.systems.ammoMissile-=1;
+      this.systems.fuelPct=62;
+      const [lead,wing]=m.enemies;
+      lead.mesh.root.position.set(21,194,-6045);
+      lead.mesh.root.rotation.set(.05,-.68,-.75);
+      lead.velocity.set(102,15,-121);
+      wing.mesh.root.position.set(-48,202,-6120);
+      m.destroyEnemy(wing,this);
+      m.selectedTarget=lead;
+      m.lockedTarget=lead;
+      m.lockProgress=1;
+      m.seekerLocked=true;
+      for(let i=0;i<28;i++){
+        const t=i/28;
+        m.spawnSmokePuff(new THREE.Vector3(21-55*t,194-9*t+14*t*t,-6045+45*t),'#ecf9ff',1.2+t*2,2);
+        m.spawnSmokePuff(new THREE.Vector3(-48-64*t,202+29*t,-6120+26*t),'#292630',12+15*t,3);
       }
-
-      // Ascending enemy SAM from nearby battery with warm orange-white ribbon trail.
-      const samOrigin = new THREE.Vector3(-540, 26, -7650);
-      const samPos = new THREE.Vector3(-502, 130, -7220);
-      const samDir = new THREE.Vector3(0.14, 0.24, 0.96).normalize();
-      const sMesh = this.mission.buildMissileMesh(false);
-      sMesh.position.copy(samPos);
-      sMesh.lookAt(samPos.clone().add(samDir));
-      sMesh.rotateY(Math.PI);
-      this.mission.group.add(sMesh);
-      const sTrail = this.mission.createMissileTrail('#ffd0b2', 1.6);
-      const sPts = [];
-      for (let i = 0; i < 14; i++) {
-        sPts.push(samPos.clone().lerp(samOrigin, i / 20));
-      }
-      sTrail.seedPoints(sPts);
-      this.mission.missiles.push({
-        mesh: sMesh,
-        trail: sTrail,
-        velocity: samDir.multiplyScalar(340),
-        speed: 340,
-        turnRate: 2.3,
-        life: 6.0,
-        fromPlayer: false,
-        targetPlayer: true,
-        smokeTimer: 0,
-      });
-
-      this.mission.spawnFlareBurst(this.physics, this.systems, null);
-      this.stagedCameraOverride = {
-        pos: new THREE.Vector3(-468 + 3.2, 76 + 6.8, -6888 + 23.8),
-        look: new THREE.Vector3(-452, 46, -7025),
-        fov: 60,
-      };
+      m.updateEffects(.13);
+      this.atmosphere.time=2;
+      this.stagedCameraOverride={pos:new THREE.Vector3(-6,192,-5946),look:new THREE.Vector3(7,186,-6040),fov:56};
       this.setCameraMode('chase');
-    } else if (shotId === '3') {
-      this.loadSortie('free-flight', true);
+    } else if (shotId === '5') {
+      this.loadSortie('sortie-02',true);
+      this.isStagedShot=true;
+      const m=this.mission, p=this.physics;
+      p.setState({x:52,y:921,z:-5740,headingDeg:351,pitchDeg:4,rollDeg:23,
+        speedKts:354,gearDown:false,flapsDown:false});
+      this.controls.resetFlightInputs(.86,false);
+      p.throttle=.86;p.gLoad=5.1;p.wingVortex=.75;
+      this.systems.fuelPct=79;
+      this.systems.ammoMissile--;
+      const [lead,wing]=m.enemies;
+      const relative=(x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(p.quaternion).add(p.position);
+      lead.mesh.root.position.copy(relative(11,5.6,-43));
+      lead.mesh.root.quaternion.copy(p.quaternion);
+      lead.mesh.root.rotateY(-.87);lead.mesh.root.rotateZ(-.91);
+      lead.velocity.set(0,0,-lead.speedMs).applyQuaternion(lead.mesh.root.quaternion);
+      wing.mesh.root.position.copy(relative(-56,11,-115));
+      wing.velocity.set(-114,14,-36).applyQuaternion(p.quaternion);
+      m.destroyEnemy(wing,this);
+      m.selectedTarget=m.lockedTarget=lead;
+      m.lockProgress=1;m.seekerLocked=true;
+      for(let i=0;i<28;i++){
+        const t=i/28;
+        m.spawnSmokePuff(relative(11-39*t,5.6-7*t+7*t*t,-43+17*t),'#f7fdff',.86+1.28*t,2.8);
+        m.spawnSmokePuff(relative(-56-67*t,11+8*t+15*t*t,-115+27*t),0x403c3e,12+9*t,3.5,m.ashTex);
+      }
+      for(let i=0;i<15;i++){
+        // A second fighter breaks lock across the glass. Sample the same
+        // dispenser and ballistic trails used by the live intercept.
+        if(i===9){
+          lead.mesh.root.position.addScaledVector(lead.velocity,-.1);
+          defensiveFan(m,lead);
+          lead.mesh.root.position.addScaledVector(lead.velocity,.1);
+        }
+        m.updateEffects(1/60);
+      }
+      this.setCameraMode('cockpit');
+      this.cockpit.updateTimer=1;
+      this.atmosphere.time=2.2;
+    } else if (shotId === '3' || shotId==='6') {
+      const storm=shotId==='6';
+      this.loadSortie(storm?'sortie-04':'free-flight',true);
       this.isStagedShot = true;
       this.state = 'FLYING';
       this.mission.phaseIndex = 1;
+      if(storm){
+        for(const e of this.mission.enemies){
+          e.alive=false;
+          e.mesh.root.visible=false;
+        }
+        this.mission.kills=1;
+        this.mission.startCurrentPhase();
+        this.elapsedSec=59;
+      }
       this.mission.rings.forEach((r) => { r.mesh.visible = false; });
       this.mission.radarCeilingFt = null;
       const deck = getCarrierDeckInfo();
-      const dist = 165;
+      const dist = storm?154:165;
       this.physics.setState({
-        x: 0,
+        x: storm?-3:0,
         y: deck.deckY + GEAR_CLEARANCE + Math.tan(THREE.MathUtils.degToRad(3.8)) * dist,
         z: deck.touchdownZ + dist,
-        headingDeg: 0,
-        pitchDeg: -2.4,
-        rollDeg: 0,
+        headingDeg: storm?355:0,
+        pitchDeg: storm?-3.7:-2.4,
+        rollDeg: storm?3.2:0,
         speedKts: 142,
         gearDown: true,
         flapsDown: true,
@@ -875,8 +915,8 @@ export class FlightGameLoop {
       this.landing.recordPrevPos(this.physics.position);
       this.controls.resetFlightInputs(0.56, false);
       this.physics.throttle = 0.56;
-      this.systems.fuelPct = 68;
-      this.systems.hullPct = 92;
+      this.systems.fuelPct = storm?21:68;
+      this.systems.hullPct = storm?78:92;
       this.atmosphere.time = 1.1;
       this.stagedCameraOverride = null;
       this.setCameraMode('cockpit');
@@ -925,21 +965,19 @@ export class FlightGameLoop {
       this.finishEndedState(contact);
       this.atmosphere.time = 1.6;
       this.atmosphere.update(0.25, new THREE.Vector3(-12, deck.deckY + 7.2, deck.touchdownZ + 12));
-      this.stagedCameraOverride = {
-        pos: new THREE.Vector3(-14.5, deck.deckY + 7.2, deck.touchdownZ + 14.5),
-        look: new THREE.Vector3(3.6, deck.deckY + 1.8, deck.touchdownZ - 4.0),
-        fov: 56,
-      };
     }
 
     this.stagedFrozen = true;
+    this.mission.sampleRadarCoverage(this.fixedDt,this);
     this.syncPlayerMesh();
     this.cockpit.update(this, 0.1);
     this.cameraRig.update(this.fixedDt, this, true);
     this.atmosphere.update(0.05, this.camera.position);
-    this.terrain.update(this.fixedDt, this.physics.position, this.mission.radarCeilingFt, this.mission.forceRedCeilingGlow, Boolean(this.controls.settings.landingGuide));
+    this.terrain.update(this.fixedDt, this.physics.position, this.mission.radarCeilingFt, this.mission, Boolean(this.controls.settings.landingGuide));
     this.hooks.onStateChange?.(this.state, this);
     document.getElementById('radio-banner')?.classList.add('hidden');
     this.renderFrame();
   }
 }
+
+export { FlightGameLoop };

@@ -1,11 +1,16 @@
 // Responsive tactical 2D HUD overlay:
 // - Exact 3D-projected gun boresight & FOV-calibrated pitch ladder
 // - Rear-view DAS 6-o'clock optical mirror bezel with bandit warning
-// - Toggleable takeoff rotation cue & F/A-18-style ICLS landing guidance card
+// - Takeoff rotation cue and instrument carrier landing guidance
 // - Touch-aware & viewport-adaptive safe zones (1200x750, 1920x1080, 844x390, 667x375, 390x844, 360x780).
 
 import * as THREE from '../vendor/three.module.min.js';
-import { WORLD_BOUNDS } from './terrain-generator.js';
+import { WIRE_WORLD_Z, WORLD_BOUNDS } from './terrain-generator.js';
+import { drawGateRun, flightDeck, incomingTrack } from './flight-displays.js';
+import { targetTags } from './target-tags.js';
+import { missionCue, specialSight } from './special-instruments.js';
+import { predictCarrierTouchdown } from './runway-landing.js';
+import { drawDirector } from './approach-director.js';
 
 export function getRearMirrorRect(w, h, touchActive) {
   if (w >= 900 && h >= 500) {
@@ -71,6 +76,11 @@ export class HudOverlay {
 
     const isCockpit = sim.cameraRig.mode === 'cockpit';
     const isEnded = sim.state === 'LANDED' || sim.state === 'CRASHED';
+    if (isEnded) return;
+    this.showingReserve=false;
+    this.deckForecast = sim.controls.settings.landingGuide && sim.state==='FLYING' &&
+      sim.landing.getActiveApproachData(sim.physics,sim.mission)?.site==='carrier'
+      ? predictCarrierTouchdown(sim.physics,sim.terrain,Boolean(sim.landing.rollout)) : null;
     const touchActive = Boolean(sim.isTouchVisible?.());
     const layout = this.computeLayout(w, h, touchActive);
 
@@ -92,6 +102,7 @@ export class HudOverlay {
 
     this.drawHeadingTape(ctx, w, layout, sim);
     if (!isEnded) {
+      drawGateRun(ctx,sim,w,h,layout);
       this.drawSpeedTape(ctx, w, h, layout, sim);
       this.drawAltitudeTape(ctx, w, h, layout, sim);
       this.drawPitchLadderAndFPV(ctx, w, h, layout, sim);
@@ -153,8 +164,8 @@ export class HudOverlay {
       }
     }
 
-    const boxW = layout.isShort ? 96 : 112;
-    const boxH = layout.isShort ? 24 : 30;
+    const boxW = layout.isShort ? 96 : 134;
+    const boxH = layout.isShort ? 24 : 32;
     ctx.fillStyle = 'rgba(5, 16, 24, 0.88)';
     ctx.strokeStyle = '#5effc8';
     ctx.lineWidth = 2;
@@ -162,26 +173,28 @@ export class HudOverlay {
     ctx.strokeRect(cx - boxW / 2, topY + 16, boxW, boxH);
 
     ctx.fillStyle = '#5effc8';
-    ctx.font = `bold ${layout.isShort ? 16 : 20}px Consolas, monospace`;
-    ctx.fillText(`HDG ${String(Math.round(hdg) % 360).padStart(3, '0')}`, cx, topY + (layout.isShort ? 34 : 38));
+    ctx.font = `bold ${layout.isShort ? 16 : 24}px Consolas, monospace`;
+    ctx.fillText(`HDG ${String(Math.round(hdg) % 360).padStart(3, '0')}°`, cx, topY + (layout.isShort ? 34 : 40));
 
     const phase = sim.mission.getCurrentPhase();
     if (phase && sim.state !== 'LANDED' && sim.state !== 'CRASHED' && this.height >= 340) {
       const p = sim.physics;
       const app = sim.controls.settings.landingGuide && sim.landing.getActiveApproachData(p, sim.mission);
       let cue = sim.practiceFinal ? 'PRACTICE / TRAP ON CV-14' : phase.label;
-      if (!sim.isStagedShot && sim.currentSortie.id === 'sortie-02' && phase.type === 'AIR_INTERCEPT' && sim.elapsedSec < 100)
+      if (sim.currentSortie.id === 'sortie-02' && phase.type === 'AIR_INTERCEPT' && sim.elapsedSec < 100)
         cue = 'INTERCEPT '+sim.mission.kills+'/5 · BONUS '+Math.ceil(100-sim.elapsedSec)+'s';
       if (sim.currentSortie.id === 'sortie-03' && phase.type === 'STRIKE_TARGET' && !sim.mission.kills) cue = 'RADAR FIRST · DELAY SAM 20s';
       if (sim.state === 'DECK_READY' && sim.controls.settings.takeoffGuide) cue = p.throttle >= 0.85 || p.afterburner ? '02  /  LAUNCH READY' : '01  /  THROTTLE 85%+';
-      else if (sim.state === 'FLYING' && sim.controls.settings.flightMode === 'EASY' && !sim.isStagedShot && ['AIR_INTERCEPT','STRIKE_TARGET'].includes(phase.type)) {
+      else if (sim.state === 'FLYING' && sim.controls.settings.flightMode === 'EASY' && ['AIR_INTERCEPT','STRIKE_TARGET'].includes(phase.type)) {
         const fire = layout.touchActive ? 'TAP MSL' : 'PRESS R';
         if (sim.mission.missileInbound) cue = layout.touchActive ? 'MISSILE · TAP FLARE + TURN' : 'MISSILE · X + TURN';
+        else if (sim.mission.selectedTarget?.evading>0 && sim.systems.ammoGun>0 && sim.mission.selectedTarget.mesh.root.position.distanceTo(p.position)<760) cue = layout.touchActive?'AIM AT LEAD · HOLD FIRE':'AIM AT LEAD · HOLD SPACE';
         else if (sim.mission.seekerLocked && sim.systems.ammoMissile > 0) cue = 'LOCKED · ' + fire;
         else if (sim.mission.lockProgress > 0 && sim.mission.lockProgress < 1) cue = 'TRACK TARGET · ' + Math.floor(sim.mission.lockProgress * 100) + '%';
       }
       else if (app && app.distKm < 2.5 && app.site === 'carrier') {
         const offset = Math.round(Math.abs(app.lateralOffsetM));
+        const shortFinal=app.alongDist<520 ? this.deckForecast : null;
         cue = sim.landing.rollout ? 'HOOK DOWN  /  POWER UP'
           : app.wrongSide ? 'FLY SOUTH OF CV-14 · TURN NORTH'
           : !app.gearOk ? 'LOWER GEAR + HOOK' + (layout.touchActive ? '' : '  [G]')
@@ -191,16 +204,33 @@ export class HudOverlay {
           : offset > 15 ? 'MOVE ' + (app.lateralOffsetM > 0 ? 'LEFT ' : 'RIGHT ') + offset + ' M'
           : p.iasKts > 180 ? 'SLOW TO 150 KT'
           : p.iasKts < 120 ? 'ADD POWER · 150 KT'
+          : shortFinal?.issue==='SHORT' ? 'SHORT OF DECK · ADD POWER'
+          : shortFinal?.issue==='LONG' && app.alongDist<140 ? 'LONG · POWER UP TO GO AROUND'
+          : shortFinal?.issue==='LONG' ? 'LONG · START DESCENT'
+          : shortFinal?.issue==='OFF LINE' ? (shortFinal.x>0?'CORRECT LEFT':'CORRECT RIGHT')+' · LINE UP'
           : app.alongDist < 75 ? 'HOLD CENTER · POWER UP'
           : app.altErrM > 6 ? 'HIGH · LOWER NOSE'
           : app.altErrM < -6 ? 'LOW · RAISE NOSE'
           : 'ON GLIDE · HOLD 140–160 KT';
       }
-      if (sim.state === 'FLYING' && !sim.isStagedShot) {
+      if (sim.state === 'FLYING') {
         const m=sim.mission;
+        cue=missionCue(sim,layout.touchActive)||cue;
         if (sim.currentSortie.id==='endless') cue='WAVE '+m.wave+'  /  '+m.kills+' KILLS  ·  '+cue;
-        if (sim.currentSortie.id==='sortie-09' && phase.type==='AIR_INTERCEPT') {
-          const range=Math.min(...m.enemies.filter(e=>e.alive && (e.inbound || e.personality==='PATROL')).map(e=>e.mesh.root.position.distanceTo({x:0,y:100,z:700})));
+        if(phase.maxKts&&phase.type==='RECON_HOLD'){
+          const zone=m.reconZones.find(z=>!z.done);
+          const percent=zone?Math.round(zone.progress/zone.holdSec*100):100;
+          cue=(p.iasKts>phase.maxKts?'BRAKE TO '+phase.maxKts+' KT':p.altitudeFt>m.radarCeilingFt?'DESCEND BELOW '+m.radarCeilingFt+' FT':'CAMERA READY')+'  /  SCAN '+percent+'%';
+        }
+        if(phase.type==='ESCORT_ASSET'){
+          const health=m.escortAssets.map(a=>a.callsign+' '+Math.round(a.hp/a.maxHp*100)+'%').join(' · ');
+          cue=health+' / '+m.enemies.filter(e=>e.alive).length+' THREATS';
+        }
+        if(phase.stepFt)cue='GATE '+(m.nextRingIndex+1)+'/'+m.rings.length+'  /  BELOW '+m.radarCeilingFt+' FT';
+        if(sim.currentSortie.gusts)cue='WIND → '+Math.round(p.crosswindX*1.944)+' KT · '+cue;
+        if(sim.currentSortie.navOut&&phase.rings)cue='RADAR OFFLINE  /  VISUAL '+(m.nextRingIndex+1)+' OF '+m.rings.length;
+        if (phase.type==='AIR_INTERCEPT' && m.enemies.some(e=>e.inbound || e.bomber)) {
+          const range=Math.min(...m.enemies.filter(e=>e.alive && (e.inbound || e.bomber)).map(e=>e.mesh.root.position.distanceTo({x:0,y:100,z:700})));
           if (Number.isFinite(range)) cue='CV-14 '+(range/1000).toFixed(1)+' KM  /  '+cue;
         }
         const units = phase.type==='AIR_INTERCEPT' ? m.enemies : phase.type==='STRIKE_TARGET' ? m.strikeTargets : [];
@@ -233,8 +263,8 @@ export class HudOverlay {
     ctx.fillRect(x, cy - tapeH / 2, tapeW, tapeH);
 
     const pxPerKts = tapeH / 220;
-    const bandTop = cy - (370 - p.iasKts) * pxPerKts;
-    const bandBot = cy - (310 - p.iasKts) * pxPerKts;
+    const bandTop = cy - (sim.spec.cornerSpeedKts + 30 - p.iasKts) * pxPerKts;
+    const bandBot = cy - (sim.spec.cornerSpeedKts - 30 - p.iasKts) * pxPerKts;
     const clampedTop = Math.max(cy - tapeH / 2, Math.min(cy + tapeH / 2, bandTop));
     const clampedBot = Math.max(cy - tapeH / 2, Math.min(cy + tapeH / 2, bandBot));
     if (clampedBot > clampedTop) {
@@ -267,8 +297,8 @@ export class HudOverlay {
       ctx.fillText(String(k), x + tapeW - 21, ty + 4);
     }
 
-    const boxW = layout.isPortrait ? 70 : 96;
-    const boxH = layout.isShort ? 40 : 48;
+    const boxW = layout.isPortrait ? 70 : layout.isShort ? 88 : 106;
+    const boxH = layout.isShort ? 40 : 62;
     ctx.fillStyle = 'rgba(5, 16, 24, 0.90)';
     ctx.strokeStyle = p.stalling ? '#ff4757' : '#5effc8';
     ctx.lineWidth = 2.2;
@@ -277,11 +307,11 @@ export class HudOverlay {
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#8beed0';
-    ctx.font = 'bold 9px Consolas, monospace';
-    ctx.fillText('SPD KTS', x + 2, cy - 8);
+    ctx.font = layout.isShort ? 'bold 10px Consolas, monospace' : 'bold 16px Consolas, monospace';
+    ctx.fillText('SPD KTS', x + 4, cy - (layout.isShort ? 7 : 10));
     ctx.fillStyle = p.stalling ? '#ff4757' : '#5effc8';
-    ctx.font = `bold ${layout.isPortrait ? 20 : 25}px Consolas, monospace`;
-    ctx.fillText(String(Math.round(p.iasKts)).padStart(3, '0'), x + 2, cy + (layout.isShort ? 13 : 15));
+    ctx.font = `bold ${layout.isShort || layout.isPortrait ? 22 : 34}px Consolas, monospace`;
+    ctx.fillText(String(Math.round(p.iasKts)).padStart(3, '0'), x + 3, cy + (layout.isShort ? 14 : 21));
 
     // Only draw Mach/Throttle bar below tape when clear of touch joystick & portrait cockpit MFDs.
     if ((!layout.isShort || !layout.touchActive) && !(layout.isPortrait && sim.cameraRig.mode === 'cockpit')) {
@@ -339,8 +369,8 @@ export class HudOverlay {
     }
 
     const aboveCeil = ceilFt && p.altitudeFt > ceilFt;
-    const boxW = layout.isPortrait ? 74 : 98;
-    const boxH = layout.isShort ? 40 : 48;
+    const boxW = layout.isPortrait ? 74 : layout.isShort ? 88 : 106;
+    const boxH = layout.isShort ? 40 : 62;
     const boxX = x + tapeW - boxW + 4;
     ctx.fillStyle = 'rgba(5, 16, 24, 0.90)';
     ctx.strokeStyle = aboveCeil ? '#ff4757' : '#5effc8';
@@ -350,11 +380,11 @@ export class HudOverlay {
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#8beed0';
-    ctx.font = 'bold 9px Consolas, monospace';
-    ctx.fillText('ALT FT', boxX + 6, cy - 8);
+    ctx.font = layout.isShort ? 'bold 10px Consolas, monospace' : 'bold 16px Consolas, monospace';
+    ctx.fillText('ALT FT', boxX + 7, cy - (layout.isShort ? 7 : 10));
     ctx.fillStyle = aboveCeil ? '#ff4757' : '#5effc8';
-    ctx.font = `bold ${layout.isPortrait ? 19 : 25}px Consolas, monospace`;
-    ctx.fillText(String(Math.round(p.altitudeFt)).padStart(4, '0'), boxX + 6, cy + (layout.isShort ? 13 : 15));
+    ctx.font = `bold ${layout.isShort || layout.isPortrait ? 21 : 34}px Consolas, monospace`;
+    ctx.fillText(String(Math.round(p.altitudeFt)).padStart(4, '0'), boxX + 6, cy + (layout.isShort ? 14 : 21),boxW-12);
 
     if ((!layout.isShort || !layout.touchActive) && !(layout.isPortrait && sim.cameraRig.mode === 'cockpit')) {
       ctx.font = 'bold 11px Consolas, monospace';
@@ -363,9 +393,20 @@ export class HudOverlay {
       const vsiSign = p.vsiFpm >= 0 ? '+' : '';
       ctx.fillStyle = p.sinkRateMs >= 6.8 ? '#ff4757' : '#9eead6';
       ctx.fillText(`VSI ${vsiSign}${Math.round(p.vsiFpm)}`, boxX + 2, cy + tapeH / 2 + 32);
-      if (sim.mission.radarAlert > 1) {
-        ctx.fillStyle = '#ff4757';
-        ctx.fillText(`RDR ${Math.round(sim.mission.radarAlert)}%`, boxX + 2, cy + tapeH / 2 + 48);
+      if (ceilFt && !layout.isShort) {
+        const m=sim.mission, y=cy+tapeH/2+41;
+        const color=m.radarMasked?'#6be4ff':m.radarAlert>45?'#ff5569':m.radarAlert>2?'#ffc25b':'#67ffdb';
+        ctx.fillStyle='#03111de0';ctx.fillRect(boxX,y,boxW,32);
+        ctx.fillStyle=color;ctx.font='bold 12px Consolas,monospace';
+        const site=m.activeRelay?.id || 'RWR';
+        ctx.fillText(site+'  '+(m.radarMasked?'MASKED':m.radarAlert>1?'TRACK '+Math.round(m.radarAlert)+'%':'LOW OBS'),boxX+5,y+14,boxW-10);
+        for(let n=0;n<12;n++){
+          ctx.fillStyle=n<Math.round(m.radarAlert*.12)?color:'#344c5a';
+          ctx.fillRect(boxX+5+(boxW-9)*n/12,y+20,(boxW-9)/12-1.4,5);
+        }
+      } else if (sim.mission.radarAlert > 1) {
+        ctx.fillStyle='#ff6670';
+        ctx.fillText('RDR '+Math.round(sim.mission.radarAlert)+'%',boxX+2,cy+tapeH/2+48);
       }
     }
   }
@@ -470,7 +511,25 @@ export class HudOverlay {
 
   drawTargetsAndWaypoints(ctx, w, h, layout, sim) {
     const phase = sim.mission.getCurrentPhase();
-    const wp = phase && phase.type !== 'AIR_INTERCEPT' && phase.type !== 'STRIKE_TARGET' && phase.type !== 'ESCORT_ASSET' && phase.type !== 'RECON_HOLD'
+    const tags=targetTags(ctx,w,h,layout.isShort);
+    if(phase?.timeTrial || sim.mission.rescue || sim.mission.rendezvous){
+      ctx.save();
+      specialSight(this,ctx,w,h,layout,sim);
+      ctx.restore();
+    }
+    const wing=sim.mission.wingman;
+    if (wing?.active) {
+      const q=wing.root.position, s=this.projectToScreen(q,sim.camera);
+      if(s.inFront && s.x>64 && s.x<w-64 && s.y>130 && s.y<h-76){
+        ctx.save();ctx.translate(s.x,s.y-20);
+        ctx.strokeStyle=ctx.fillStyle='#81dfff';ctx.lineWidth=2;
+        ctx.beginPath();ctx.moveTo(-9,-4);ctx.lineTo(0,0);ctx.lineTo(9,-4);ctx.stroke();
+        ctx.font='bold 12px Consolas, monospace';ctx.textAlign='center';
+        ctx.fillText('KITE-2 '+Math.round(q.distanceTo(sim.physics.position))+' M',0,-9);
+        ctx.restore();
+      }
+    }
+    const wp = phase && phase.type !== 'AIR_INTERCEPT' && phase.type !== 'STRIKE_TARGET' && phase.type !== 'ESCORT_ASSET' && (phase.type !== 'RECON_HOLD'||phase.maxKts) && !(sim.currentSortie.navOut&&phase.rings)
       ? sim.mission.getActiveWaypoint(sim.physics.position)
       : null;
     if (wp) {
@@ -483,11 +542,19 @@ export class HudOverlay {
       if (isCloseFinal) {
         // Keep CV-14 deck & runway sightline clean on short final; ICLS/Approach card guides alignment.
       } else if (isVisibleRing) {
-        // Ring geometry is clearly visible in 3D — show only a compact outer-rim distance tag!
-        ctx.font = 'bold 10px Consolas, monospace';
-        ctx.fillStyle = wp.color;
+        // Offset the readout beyond the projected rim and let it peel away on crossing.
+        const ring=sim.mission.rings[sim.mission.nextRingIndex];
+        const radius=(ring?.radius??46)*h/(2000*distKmVal*Math.tan(sim.camera.fov*Math.PI/360));
+        const label=wp.label+'   '+(distKmVal<1?Math.round(distKmVal*1000)+' M':distKm+' KM');
+        const y=scr.y-Math.max(35,radius+24);
+        const size=layout.isShort?10:14;
+        ctx.font='bold '+size+'px Consolas,monospace';
+        const width=ctx.measureText(label).width+17;
         ctx.textAlign = 'center';
-        ctx.fillText(`${wp.label} · ${distKm}KM`, scr.x, Math.max(46, scr.y - 52));
+        if(y>layout.topY+(layout.isShort?90:110)){
+          ctx.fillStyle='#04151ee8';ctx.fillRect(scr.x-width/2,y-size-2,width,size+7);
+          ctx.fillStyle=wp.color;ctx.fillText(label,scr.x,y);
+        }
       } else if (scr.inFront && scr.x > 20 && scr.x < w - 20 && scr.y > 40 && scr.y < h - 40) {
         const px = scr.x;
         const py = scr.y;
@@ -515,21 +582,31 @@ export class HudOverlay {
       const isSelected = sim.mission.selectedTarget === enemy;
 
       if (scr.inFront && scr.x > 0 && scr.x < w && scr.y > 0 && scr.y < h) {
-        const box = isSelected ? 22 : 16;
         const locked = isSelected && sim.mission.seekerLocked;
-        ctx.strokeStyle = locked ? '#ff4757' : isSelected ? '#ffb84d' : 'rgba(255,71,87,0.85)';
-        ctx.lineWidth = isSelected ? 2.4 : 1.6;
-        ctx.strokeRect(scr.x - box, scr.y - box, box * 2, box * 2);
-
-        ctx.font = 'bold 11px Consolas, monospace';
-        ctx.fillStyle = '#ff6b78';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${enemy.callsign} ${(distM / 1000).toFixed(1)}KM`, scr.x, scr.y - box - 6);
-
-        if (isSelected && sim.mission.lockProgress > 0.2) {
-          ctx.fillStyle = locked ? '#ff4757' : '#ffb84d';
-          ctx.fillText(locked ? 'LOCK / SHOOT' : 'ACQUIRING', scr.x, scr.y + box + 14);
+        const pixelSize = h * 4.8 / (Math.max(distM,1) * Math.tan(sim.camera.fov * Math.PI / 360));
+        const box = Math.min(h * .14, Math.max(isSelected ? 22 : 14, pixelSize));
+        const color = locked ? '#ff5360' : isSelected ? '#ffc55a' : '#ff7682';
+        const sz=layout.isShort?10:13;
+        ctx.save();
+        ctx.lineJoin='round';
+        ctx.beginPath();
+        for(const sx of [-1,1]) for(const sy of [-1,1]){
+          const x=scr.x+sx*box,y=scr.y+sy*box;
+          ctx.moveTo(x-sx*box*.41,y);ctx.lineTo(x,y);ctx.lineTo(x,y-sy*box*.41);
         }
+        ctx.lineWidth=isSelected ? 5 : 3;ctx.strokeStyle='#180b16bd';ctx.stroke();
+        ctx.lineWidth=isSelected ? 2.7:1.8;ctx.strokeStyle=color;ctx.stroke();
+        ctx.font='bold '+sz+'px Consolas, monospace';
+        ctx.textAlign='center';
+        const range = distM < 1000 ? Math.round(distM)+' M' : (distM/1000).toFixed(1)+' KM';
+        const breaking=enemy.evading>0 && sim.systems.ammoGun>0 && distM<760;
+        const info=locked?(breaking?'FLARES · GUN':'IR LOCK'):'ACQ '+Math.round(sim.mission.lockProgress*100)+'%';
+        const label=enemy.bomber?'BOMBER':enemy.inbound?'MISSILE':enemy.callsign;
+        tags.mark(scr.x,scr.y,box,label+'   '+range,color,isSelected,
+          sim.mission.lockProgress>.2?info:'',breaking?'#ffd386':color);
+        ctx.restore();
+        ctx.font='bold '+sz+'px Consolas, monospace';
+        ctx.textAlign='center';
 
         // Exact quadratic gun lead pipper (hidden whenever target is beyond real projectile lifetime!).
         if (isSelected) {
@@ -568,11 +645,17 @@ export class HudOverlay {
       const isSelected = sim.mission.selectedTarget === tgt;
 
       if (scr.inFront && scr.x > 0 && scr.x < w && scr.y > 0 && scr.y < h) {
-        const box = isSelected ? 22 : 16;
+        const box = isSelected ? (layout.isShort?14:22) : (layout.isShort?5:8);
         const locked = isSelected && sim.mission.seekerLocked;
         ctx.strokeStyle = locked ? '#ff4757' : '#ffb84d';
         ctx.lineWidth = isSelected ? 2.4 : 1.7;
-        ctx.strokeRect(scr.x - box, scr.y - box, box * 2, box * 2);
+        if(isSelected){
+          ctx.strokeRect(scr.x - box, scr.y - box, box * 2, box * 2);
+        } else {
+          ctx.beginPath();ctx.moveTo(scr.x,scr.y-box);ctx.lineTo(scr.x+box,scr.y);
+          ctx.lineTo(scr.x,scr.y+box);ctx.lineTo(scr.x-box,scr.y);ctx.closePath();
+          ctx.stroke();
+        }
 
         // Ground target HP bar.
         const hpRatio = THREE.MathUtils.clamp((tgt.hp ?? 0) / Math.max(1, tgt.maxHp ?? 100), 0, 1);
@@ -581,20 +664,17 @@ export class HudOverlay {
         ctx.fillStyle = hpRatio > 0.45 ? '#ffb84d' : '#ff4757';
         ctx.fillRect(scr.x - box, scr.y + box + 3, box * 2 * hpRatio, 4);
 
-        ctx.font = 'bold 10px Consolas, monospace';
-        ctx.fillStyle = '#ffd166';
-        ctx.textAlign = 'center';
-        ctx.fillText(`${tgt.callsign} ${(distM / 1000).toFixed(1)}KM`, scr.x, scr.y - box - 6);
-
-        if (isSelected && sim.mission.lockProgress > 0.2) {
-          ctx.fillStyle = locked ? '#ff4757' : '#ffb84d';
-          ctx.fillText(locked ? 'LOCK / SHOOT' : 'ACQUIRING', scr.x, scr.y + box + 18);
-        }
+        const title=tgt.callsign+'  '+(distM>=1000 ? (distM/1000).toFixed(1)+' KM' : Math.round(distM)+' M');
+        const volley=Math.ceil(tgt.hp/(sim.spec.strikeDamage||100));
+        const caption=sim.mission.lockProgress<=.2?'':!locked?'ACQ '+Math.round(sim.mission.lockProgress*100)+'%':
+          sim.systems.ammoMissile<volley?'GUNS':'LOCK  /  '+volley+' IR';
+        tags.mark(scr.x,scr.y,box,title,locked?'#ff5966':'#ffd166',isSelected,caption);
       } else {
         this.drawEdgeArrow(ctx, w, h, scr, '#ffb84d', isSelected ? tgt.callsign : null);
       }
     }
 
+    tags.flush();
     for (const a of (sim.mission.escortAssets ?? [])) {
       if (!a.alive || !a.mesh) continue;
       const aPos = a.mesh.position;
@@ -670,10 +750,11 @@ export class HudOverlay {
     ctx.font = 'bold 9px Consolas, monospace';
     ctx.textAlign = 'left';
     ctx.fillStyle = banditBehind ? '#ff6b78' : '#5effc8';
-    ctx.fillText(banditBehind ? "BANDIT 6H" : "DAS 6-O'CLOCK", rect.x + 5, rect.y + 10);
+    const splash=sim.hasKillCamera();
+    ctx.fillText(splash?'SPLASH  '+sim.mission.lastSplash.name:banditBehind ? "BANDIT 6H" : "DAS 6-O'CLOCK", rect.x + 5, rect.y + 10);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#9eead6';
-    ctx.fillText('REAR', rect.x + rect.w - 5, rect.y + 10);
+    ctx.fillText(splash?'V  SKIP':'REAR', rect.x + rect.w - 5, rect.y + 10);
 
     // Center tick line.
     const mx = rect.x + rect.w * 0.5;
@@ -733,23 +814,35 @@ export class HudOverlay {
       ctx.lineTo(farScr.x, farScr.y);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      // Horizontal deck-level bar across touchdown point.
-      const barHalf = layout.isPortrait ? 34 : 52;
-      ctx.strokeStyle = app.wrongSide ? '#ffb84d' : '#5effc8';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(tdScr.x - barHalf, tdScr.y);
-      ctx.lineTo(tdScr.x + barHalf, tdScr.y);
-      ctx.stroke();
-      ctx.font = 'bold 9px Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = app.wrongSide ? '#ffb84d' : '#5effc8';
-      ctx.fillText(`DECK ${app.deckAltFt} FT · HDG ${hdgStr}°`, tdScr.x, tdScr.y + 13);
+      const wire=this.deckForecast?.wire;
+      if(wire&&app.site==='carrier'&&app.distKm<.55&&!app.wrongSide){
+        // Project the physical cable into the pilot's view. The open diamond
+        // marks the predicted lateral crossing instead of the aircraft nose.
+        const z=WIRE_WORLD_Z[wire-1],y=sim.terrain.getLiveDeckY(z)+.24;
+        const project=x=>this.projectToScreen(new THREE.Vector3(x,y,z),sim.camera);
+        const l=project(app.x-17.5),r=project(app.x+17.5),pip=project(this.deckForecast.catchX);
+        if(l.inFront&&r.inFront&&pip.inFront){
+          ctx.strokeStyle='#091924';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(l.x,l.y);ctx.lineTo(r.x,r.y);ctx.stroke();
+          ctx.strokeStyle='#7bffca';ctx.lineWidth=2.5;ctx.stroke();
+          ctx.save();ctx.translate(pip.x,pip.y);ctx.rotate(Math.PI/4);
+          ctx.fillStyle='#072923';ctx.fillRect(-5,-5,10,10);ctx.strokeRect(-5,-5,10,10);ctx.restore();
+          const large=w>=1000&&!layout.touchActive;
+          ctx.font='bold '+(large?16:12)+'px Consolas,monospace';ctx.textAlign='left';
+          ctx.fillStyle='#051a21ef';ctx.fillRect(r.x+4,r.y-(large?12:9),large?68:49,large?23:17);
+          ctx.fillStyle='#7bffca';ctx.fillText('WIRE '+wire,r.x+(large?10:7),r.y+(large?5:4));
+        }
+      }else{
+        const barHalf=layout.isPortrait?34:52;
+        ctx.strokeStyle=app.wrongSide?'#ffb84d':'#5effc8';
+        ctx.lineWidth=1.6;
+        ctx.beginPath();ctx.moveTo(tdScr.x-barHalf,tdScr.y);ctx.lineTo(tdScr.x+barHalf,tdScr.y);ctx.stroke();
+        ctx.font='bold 9px Consolas, monospace';ctx.textAlign='center';ctx.fillStyle=ctx.strokeStyle;
+        ctx.fillText('DECK '+app.deckAltFt+' FT · HDG '+hdgStr+'°',tdScr.x,tdScr.y+13);
+      }
       ctx.restore();
     }
 
-    // 2. Wrong-side South IP waypoint or F/A-18-style ICLS Localizer + Glideslope needles.
+    // 2. South entry waypoint or ICLS localizer and glide slope.
     if (app.wrongSide) {
       const ipPos = new THREE.Vector3(app.ipWorld.x, app.ipWorld.y, app.ipWorld.z);
       const ipScr = this.projectToScreen(ipPos, sim.camera);
@@ -827,49 +920,11 @@ export class HudOverlay {
     // Flip L/R relative to aircraft nose when approaching southbound (dirZ === 1).
     const xwRel = app.dirZ === 1 ? -xwRaw : xwRaw;
     const xwDir = xwRel > 0 ? 'R' : 'L';
-    const xwTagDesk = xwAbs >= 2.0 ? ` · XW ${xwDir}${xwKts}KT` : '';
-    const xwTagMob = xwAbs >= 2.0 ? ` XW${xwDir}${xwKts}` : '';
-
-    if (w >= 900 && h >= 500) {
-      const px = 16;
-      const py = 44;
-      const pw = 250;
-      const ph = 104;
-      ctx.save();
-      ctx.fillStyle = 'rgba(6, 15, 24, 0.84)';
-      ctx.strokeStyle = app.wrongSide ? 'rgba(255,184,77,0.72)' : 'rgba(94,255,200,0.58)';
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(px, py, pw, ph);
-      ctx.strokeRect(px, py, pw, ph);
-
-      ctx.textAlign = 'left';
-      ctx.font = 'bold 10px Consolas, monospace';
-      ctx.fillStyle = '#ffb84d';
-      ctx.fillText(`${app.label} · HDG ${hdgStr}° (${app.distKm.toFixed(1)}KM)`, px + 8, py + 15);
-      ctx.fillStyle = '#9eead6';
-      ctx.font = 'bold 9px Consolas, monospace';
-      ctx.fillText(`DECK ${app.deckAltFt} FT · AGL ${app.relAltFt >= 0 ? '+' : ''}${app.relAltFt} FT${xwTagDesk}`, px + 8, py + 29);
-
-      const rows = [
-        { ok: app.alignOk, lbl: 'ALIGN', val: `${alignStr} (±28°)` },
-        { ok: cfgOk, lbl: 'CONFIG', val: `${app.gearOk ? 'GEAR DN' : 'GEAR UP'} · ${app.flapsOk ? 'FLAP DN' : 'FLAP UP'}` },
-        { ok: app.speedOk, lbl: 'SPEED', val: `${Math.round(p.iasKts)} KTS (<=200)` },
-        { ok: sinkBankOk, lbl: 'SINK/BNK', val: `${p.sinkRateMs.toFixed(1)}m/s · ${Math.abs(p.rollDeg).toFixed(1)}°` },
-      ];
-      rows.forEach((r, i) => {
-        const ry = py + 47 + i * 16;
-        ctx.fillStyle = r.ok ? '#2dff8a' : '#ff5263';
-        ctx.beginPath();
-        ctx.arc(px + 13, ry - 3, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#9cb8ce';
-        ctx.fillText(r.lbl, px + 22, ry);
-        ctx.textAlign = 'right';
-        ctx.fillStyle = r.ok ? '#d7f7ee' : '#ffb84d';
-        ctx.fillText(r.val, px + pw - 8, ry);
-        ctx.textAlign = 'left';
-      });
-      ctx.restore();
+    const wind=xwAbs>=2 ? 'XW '+xwDir+' '+xwKts+' KT' : '';
+    const forecast=this.deckForecast;
+    const xwTagMob = wind ? ' '+wind : '';
+    if (w >= 900 && h >= 500 && !layout.touchActive) {
+      this.showingReserve=drawDirector(ctx,sim,app,w,h,forecast,alignStr,wind);
       return;
     }
 
@@ -904,7 +959,9 @@ export class HudOverlay {
     ctx.fillText(layout.isPortrait ? `${app.label.replace(' BOREALIS', '')} ${hdgStr}° · ${app.deckAltFt}FT${xwTagMob}` : `${app.label} ${hdgStr}° · DECK ${app.deckAltFt}FT${xwTagMob}`, px + 6, py + 13);
     ctx.textAlign = 'right';
     ctx.fillStyle = app.alignOk ? '#2dff8a' : '#ffb84d';
-    ctx.fillText(`${alignStr} ${app.distKm.toFixed(1)}K`, px + pw - 6, py + 13);
+    const aim=forecast ? (forecast.issue||'~W'+forecast.wire)+' '+forecast.seconds.toFixed(1)+'s' : alignStr+' '+app.distKm.toFixed(1)+'K';
+    ctx.fillStyle=app.alignOk&&!forecast?.issue?'#2dff8a':'#ffb84d';
+    ctx.fillText(aim, px + pw - 6, py + 13, Math.min(96,pw*.34));
 
     ctx.textAlign = 'left';
     ctx.fillStyle = app.gearOk ? '#2dff8a' : '#ff5263';
@@ -922,21 +979,37 @@ export class HudOverlay {
   drawWarnings(ctx, w, h, layout, sim) {
     const warnings = [];
     const pos = sim.physics.position;
+    const velocity=sim.physics.groundVelocity??sim.physics.velocity;
     const nearEdge =
-      pos.x < WORLD_BOUNDS.minX + 450 ||
-      pos.x > WORLD_BOUNDS.maxX - 450 ||
-      pos.z < WORLD_BOUNDS.minZ + 450 ||
-      pos.z > WORLD_BOUNDS.maxZ - 450;
+      (pos.x < WORLD_BOUNDS.minX + 450 && velocity.x < 0) ||
+      (pos.x > WORLD_BOUNDS.maxX - 450 && velocity.x > 0) ||
+      (pos.z < WORLD_BOUNDS.minZ + 450 && velocity.z < 0) ||
+      (pos.z > WORLD_BOUNDS.maxZ - 450 && velocity.z > 0);
 
-    if (sim.warnings.missileInbound) warnings.push({ text: 'MISSILE INBOUND — FLARE (X)', color: '#ff3b4d' });
+    if (sim.warnings.missileInbound) {
+      const track=incomingTrack(sim.physics,sim.mission.missiles);
+      const action=layout.touchActive?'FLARE':'X FLARE';
+      const vector=track?track.clock+" O'CLOCK · "+Math.round(track.range)+' M'+
+        (track.eta<60?' · ~'+track.eta.toFixed(1)+'s':''):'INBOUND';
+      warnings.push({text:'MSL '+vector+' · '+action,color:'#ff6558'});
+      if(track){
+        const radius=Math.min(w*.25,h*.22);
+        ctx.save();ctx.translate(w/2,h/2);ctx.rotate(track.bearing);
+        ctx.strokeStyle='#ff4739';ctx.lineWidth=4;
+        ctx.beginPath();ctx.arc(0,0,radius,-1.82,-1.32);ctx.stroke();
+        ctx.fillStyle='#ff7666';ctx.beginPath();ctx.moveTo(0,-radius-15);
+        ctx.lineTo(-8,-radius-4);ctx.lineTo(8,-radius-4);ctx.fill();
+        ctx.restore();
+      }
+    }
     if (sim.warnings.stall) warnings.push({ text: 'STALL — NOSE DOWN / THROTTLE UP', color: '#ff4757' });
     if (sim.warnings.redCeiling) warnings.push({ text: `RED CEILING ${sim.mission.radarCeilingFt ?? 900} FT EXCEEDED — DESCEND`, color: '#ff4757' });
     if (sim.systems.subsystems?.engine < 40) warnings.push({ text: 'ENGINE DMG — AB INOP', color: '#ff4757' });
-    if (sim.systems.fuelLeakRate > 0.05) warnings.push({ text: 'FUEL LEAK — DIVERT / RTB', color: '#ff4757' });
+    if (sim.systems.fuelLeakRate > 0.05) warnings.push({ text: 'FUEL LEAK  /  ISOLATE OR DIVERT', color: '#ff4757' });
     if (nearEdge) warnings.push({ text: 'BOUNDARY — RETURN TO COMBAT AREA', color: '#ffb84d' });
     if (sim.systems.overG) warnings.push({ text: `OVER-G (${sim.physics.gLoad.toFixed(1)}G)`, color: '#ffb84d' });
     if (sim.warnings.lowAlt) warnings.push({ text: 'LOW ALT — PULL UP', color: '#ffb84d' });
-    if (sim.systems.bingoFuel) warnings.push({ text: 'BINGO FUEL', color: '#ffb84d' });
+    if (sim.systems.bingoFuel && !this.showingReserve) warnings.push({ text: 'BINGO FUEL', color: '#ffb84d' });
 
     if (warnings.length === 0) return;
 
@@ -965,7 +1038,7 @@ export class HudOverlay {
     const s = sim.systems;
 
     // Compact responsive console for narrow portrait OR touch devices (zero collisions!).
-    if (layout.isPortrait || (layout.touchActive && w < 900)) {
+    if (layout.isPortrait || layout.touchActive) {
       const panelH = 44;
       let panelW;
       let px;
@@ -1022,138 +1095,6 @@ export class HudOverlay {
       return;
     }
 
-    // Full desktop wide lit avionics console (panelW = 608, comfortably clear with 4 subsystem dots).
-    const panelW = Math.min(608, w - 32);
-    const panelH = 66;
-    const px = (w - panelW) / 2;
-    const py = h - panelH - 10;
-
-    ctx.fillStyle = 'rgba(6, 14, 22, 0.84)';
-    ctx.strokeStyle = 'rgba(94, 255, 200, 0.55)';
-    ctx.lineWidth = 1.8;
-    ctx.fillRect(px, py, panelW, panelH);
-    ctx.strokeRect(px, py, panelW, panelH);
-
-    // Mini illuminated attitude ball.
-    const bx = px + 36;
-    const by = py + panelH / 2;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(bx, by, 23, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.translate(bx, by);
-    ctx.rotate(THREE.MathUtils.degToRad(p.rollDeg));
-    const pOff = THREE.MathUtils.clamp(p.pitchDeg, -30, 30) * 0.7;
-    ctx.fillStyle = '#1462ad';
-    ctx.fillRect(-30, -30 + pOff, 60, 30);
-    ctx.fillStyle = '#6c431f';
-    ctx.fillRect(-30, pOff, 60, 30);
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(-24, pOff); ctx.lineTo(24, pOff);
-    ctx.stroke();
-    ctx.restore();
-    ctx.strokeStyle = '#5effc8';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(bx, by, 23, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffb84d';
-    ctx.beginPath();
-    ctx.moveTo(bx - 10, by); ctx.lineTo(bx + 10, by);
-    ctx.stroke();
-
-    const bx1 = px + 74;
-    const fd = s.getFuelDecision?.(p, sim.mission.getCurrentPhase()?.requiredSite ?? null);
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 10px Consolas, monospace';
-    ctx.fillStyle = s.bingoFuel || fd?.level === 'crit' ? '#ff4757' : fd?.level === 'warn' ? '#ffb84d' : '#5effc8';
-    ctx.fillText(`FUEL ${Math.round(s.fuelPct)}% · ${fd ? `${fd.siteLabel} ${fd.distKm.toFixed(1)}K` : ''}`, bx1, py + 18);
-    ctx.strokeStyle = 'rgba(94,255,200,0.45)';
-    ctx.strokeRect(bx1, py + 23, 110, 8);
-    ctx.fillRect(bx1 + 1, py + 24, 108 * (s.fuelPct / 100), 6);
-
-    ctx.font = 'bold 9px Consolas, monospace';
-    ctx.fillStyle = fd?.level === 'crit' ? '#ff6b78' : fd?.level === 'warn' ? '#ffb84d' : '#9eead6';
-    ctx.fillText(fd ? fd.statusText : '', bx1, py + 41);
-
-    ctx.font = 'bold 10px Consolas, monospace';
-    ctx.fillStyle = s.hullPct < 45 ? '#ff4757' : '#4db8ff';
-    ctx.fillText(`HULL ${Math.round(s.hullPct)}%`, bx1, py + 53);
-    ctx.strokeStyle = 'rgba(77,184,255,0.45)';
-    ctx.strokeRect(bx1, py + 56, 110, 6);
-    ctx.fillRect(bx1 + 1, py + 57, 108 * (s.hullPct / 100), 4);
-
-    const lx = px + 198;
-    ctx.font = 'bold 10px Consolas, monospace';
-    ctx.fillStyle = '#9db7cc';
-    ctx.fillText('GEAR', lx, py + 21);
-    ['L', 'N', 'R'].forEach((lbl, i) => {
-      const gx = lx + 12 + i * 24;
-      const gy = py + 39;
-      ctx.fillStyle = p.gearDown ? '#2dff8a' : '#253545';
-      ctx.beginPath();
-      ctx.arc(gx, gy, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = p.gearDown ? '#03170b' : '#6c859c';
-      ctx.textAlign = 'center';
-      ctx.fillText(lbl, gx, gy + 3.5);
-    });
-
-    const fx = lx + 78;
-    const drawLamp = (label, active, activeCol, xOff, yOff) => {
-      ctx.fillStyle = active ? activeCol : 'rgba(22,36,48,0.85)';
-      ctx.fillRect(fx + xOff, py + yOff, 44, 17);
-      ctx.fillStyle = active ? '#07121a' : '#587085';
-      ctx.font = 'bold 10px Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(label, fx + xOff + 22, py + yOff + 12);
-    };
-    drawLamp('FLAP', p.flapsDown, '#ffb84d', 0, 12);
-    drawLamp('HOOK', p.hookDown, '#ffb84d', 50, 12);
-    drawLamp('BRK', p.airbrake, '#ff6b6b', 0, 35);
-    drawLamp('AB', p.afterburner, '#5effc8', 50, 35);
-
-    // Compact 4-subsystem status dot column (ENG / CTL / TNK / RDR).
-    const sx = fx + 108;
-    const subs = s.subsystems ?? { engine: 100, control: 100, fuelSys: 100, radar: 100 };
-    const subRows = [
-      ['ENG', subs.engine],
-      ['CTL', subs.control],
-      ['TNK', subs.fuelSys],
-      ['RDR', subs.radar],
-    ];
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 9px Consolas, monospace';
-    subRows.forEach(([lbl, val], i) => {
-      const sy = py + 16 + i * 13;
-      const col = val >= 70 ? '#2dff8a' : val >= 40 ? '#ffb84d' : '#ff4757';
-      ctx.fillStyle = col;
-      ctx.beginPath();
-      ctx.arc(sx + 4, sy - 3, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = val >= 70 ? '#a8c6dc' : col;
-      ctx.fillText(lbl, sx + 12, sy);
-    });
-
-    const wx = sx + 54;
-    ctx.textAlign = 'left';
-    ctx.font = 'bold 11px Consolas, monospace';
-    ctx.fillStyle = '#eaf6ff';
-    ctx.fillText(`GUN  ${String(s.ammoGun).padStart(3, '0')}`, wx, py + 22);
-    ctx.fillStyle = '#5effc8';
-    ctx.fillText(`MSL  ${s.ammoMissile}`, wx, py + 39);
-    ctx.fillStyle = '#ffb84d';
-    ctx.fillText(`FLR  ${s.ammoFlare}`, wx, py + 56);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = sim.physicsMode === 'PRO' ? '#ffb84d' : '#5effc8';
-    ctx.font = 'bold 12px Consolas, monospace';
-    ctx.fillText(sim.physicsMode, px + panelW - 12, py + 22);
-    ctx.fillStyle = '#8eaac2';
-    ctx.font = 'bold 10px Consolas, monospace';
-    ctx.fillText(`GATE ${sim.mission.ringsCleared}`, px + panelW - 12, py + 39);
-    ctx.fillText(`KILL ${sim.mission.kills}`, px + panelW - 12, py + 56);
+    flightDeck(ctx,w,h,sim);
   }
 }

@@ -3,6 +3,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { M_TO_FT } from './missions-data.js';
+import { relayHeight } from './coastal-radar.js';
 import {
   GEAR_CLEARANCE,
   getAirbaseInfo,
@@ -14,7 +15,61 @@ import {
   WIRE_WORLD_Z,
 } from './terrain-generator.js';
 
-export const CRASH_REASONS = {
+// Advisory only. Freeze the current deck attitude and descent rate, refine
+// height at the intercept, then test the same wire crossings as the wheels.
+function predictCarrierTouchdown(p, terrain, rolling) {
+  rolling = Boolean(rolling);
+  const deck = getCarrierDeckInfo();
+  const v = p.groundVelocity || p.velocity;
+  if (v.z >= -5 || p.position.z < deck.bowZ || p.position.z > deck.sternZ + 2500) return null;
+  let seconds = 0;
+  if (!rolling) {
+    if (v.y >= -0.4) return null;
+    let aimZ = deck.touchdownZ;
+    for (let i = 0; i < 3; i++) {
+      const height = terrain?.getLiveDeckY?.(aimZ) ?? deck.deckY;
+      seconds = (p.position.y - height - GEAR_CLEARANCE) / -v.y;
+      if (seconds < 0 || seconds > 30) return null;
+      aimZ = p.position.z + seconds * v.z;
+    }
+  }
+  const x = p.position.x + seconds * v.x;
+  const z = p.position.z + seconds * v.z;
+  let issue = '';
+  if (z > deck.sternZ) issue = 'SHORT';
+  else if (z < deck.bowZ) issue = 'LONG';
+  else if (Math.abs(x - deck.x) > deck.halfWidth) issue = x > deck.x ? 'RIGHT' : 'LEFT';
+  else if (!p.gearDown) issue = 'GEAR UP';
+  else if (Math.abs(headingDiffDeg(p.headingDeg, 0)) > 28) issue = 'ALIGN';
+  else if (!rolling && -v.y >= 7.2) issue = 'SINK';
+  else if (Math.abs(p.rollDeg) > 16) issue = 'BANK';
+  else if (p.iasKts > 200) issue = 'FAST';
+  const catchPoint = !issue && firstWire(x, z, p.velocity.x, p.velocity.z);
+  if (!issue && !catchPoint) issue = z + HOOK_OFFSET < WIRE_WORLD_Z[0] ? 'LONG' : 'OFF LINE';
+  return { x, z, seconds, issue, wire: catchPoint?.wire ?? null, catchX: catchPoint?.x, rolling };
+}
+
+// The gear follows the ground track in the air. Once grounded, the wheels
+// follow the fuselage and the hook trails the contact reference by 7.25 m.
+const HOOK_OFFSET = 7.25;
+const WIRE_HALF_SPAN = 17.5;
+
+function firstWire(x, z, vx, vz, limit = Infinity) {
+  if (vz >= 0) return null;
+  const deck = getCarrierDeckInfo();
+  for (let i = WIRE_WORLD_Z.length - 1; i >= 0; i--) {
+    const dt = (WIRE_WORLD_Z[i] - (z + HOOK_OFFSET)) / vz;
+    if (dt < -1e-7 || dt > limit + 1e-7) continue;
+    const crossX = x + vx * dt;
+    // A projected ground track can accumulate a few ulps at the cable end.
+    if (Math.abs(crossX - deck.x) <= WIRE_HALF_SPAN + 1e-7) {
+      return { wire: i + 1, x: crossX, z: WIRE_WORLD_Z[i] - HOOK_OFFSET, dt };
+    }
+  }
+  return null;
+}
+
+const CRASH_REASONS = {
   GEAR_UP: 'GEAR UP TOUCHDOWN',
   EXCESSIVE_SINK: 'EXCESSIVE SINK RATE',
   WING_STRIKE: 'WING STRIKE ON LANDING',
@@ -47,7 +102,7 @@ function headingDiffDeg(a, b) {
   return d;
 }
 
-export class RunwayLandingSystem {
+class RunwayLandingSystem {
   constructor() {
     this.catapultTimer = 0;
     this.launchGraceTimer = 0;
@@ -143,7 +198,7 @@ export class RunwayLandingSystem {
     if (Math.abs(x - base.x) <= base.halfWidth + 2 && z >= base.northZ - 10 && z <= base.southZ + 10) {
       return { surface: 'airbase', height: base.elevation, name: 'BOREAL AIRBASE' };
     }
-    const th = getTerrainHeight(x, z);
+    const th = Math.max(getTerrainHeight(x, z),relayHeight(x,z));
     if (th <= 0.2) {
       return { surface: 'water', height: 0, name: 'BOREAL STRAIT' };
     }
@@ -247,24 +302,21 @@ export class RunwayLandingSystem {
   advanceRollout(dt, physics, liveDeckY) {
     const roll = this.rollout;
     const pos = physics.position;
-    const oldZ = pos.z + 7.25;
     const dx = physics.velocity.x * dt;
     const dz = Math.min(-1, physics.velocity.z) * dt;
     const deck = getCarrierDeckInfo();
-    for (let i = WIRE_WORLD_Z.length - 1; i >= 0; i--) {
-      const t = (WIRE_WORLD_Z[i] - oldZ) / dz;
-      if (t < 0 || t > 1 || Math.abs(pos.x + dx * t - deck.x) > 17.5) continue;
-      pos.x += dx * t;
-      pos.z = WIRE_WORLD_Z[i] - 7.25;
-      roll.wire = i + 1;
-      break;
+    const hit = firstWire(pos.x, pos.z, physics.velocity.x, Math.min(-1, physics.velocity.z), dt);
+    if (hit) {
+      pos.x = hit.x;
+      pos.z = hit.z;
+      roll.wire = hit.wire;
     }
     if (!roll.wire) {
       pos.x += dx;
       pos.z += dz;
     }
     pos.y = liveDeckY + GEAR_CLEARANCE;
-    if (!roll.wire && pos.z + 7.25 > WIRE_WORLD_Z[0] && Math.abs(pos.x - deck.x) <= deck.halfWidth) return null;
+    if (!roll.wire && pos.z + HOOK_OFFSET > WIRE_WORLD_Z[0] && Math.abs(pos.x - deck.x) <= deck.halfWidth) return null;
     this.rollout = null;
     return roll;
   }
@@ -329,6 +381,7 @@ export class RunwayLandingSystem {
 
     // Runway / Carrier swept top-surface landing check (must descend from ABOVE the surface!).
     if (ground.surface === 'carrier' || ground.surface === 'airbase') {
+      if (!completed) baseReport.touchdown = { x: pos.x, z: pos.z, site: ground.surface };
       const approachedFromAbove = prev.y >= ground.height + 0.85;
       if (!approachedFromAbove) {
         return this.makeCrash(
@@ -380,9 +433,9 @@ export class RunwayLandingSystem {
 
       let wire = completed?.wire ?? null;
       if (ground.surface === 'carrier' && !completed) {
-        const hookZ = pos.z + 7.25;
-        const index = WIRE_WORLD_Z.findIndex(z => Math.abs(z - hookZ) < 0.001);
-        if (index >= 0 && Math.abs(pos.x - deck.x) <= 17.5) wire = index + 1;
+        const hookZ = pos.z + HOOK_OFFSET;
+        const immediate = firstWire(pos.x, pos.z, 0, -1, .001);
+        if (immediate) wire = immediate.wire;
         else if (hookZ > WIRE_WORLD_Z[0]) {
           this.rollout = { report: baseReport, wire: null };
           pos.y = contactY;
@@ -432,7 +485,8 @@ export class RunwayLandingSystem {
             bolterCount: this.bolterCount,
           };
         }
-        title = wire === 3 ? '3-WIRE PERFECT ARREST' : wire ? wire + '-WIRE ARRESTED' : 'NO WIRE';
+        title = wire === 3 && sinkRateMs < 3.4 ? '3-WIRE PERFECT ARREST'
+          : wire ? wire + '-WIRE ARRESTED' : 'NO WIRE';
         detail = !wire ? 'Hook cleared all four cables without arrestment.' : `Caught #${wire} wire aboard CV-14 Borealis (${iasKts} KTS, ${sinkRateMs} m/s, ${rollDeg}° bank).`;
       }
 
@@ -442,10 +496,12 @@ export class RunwayLandingSystem {
         title,
         detail,
         wire,
-        missReason: completed ? 'Hook outside the cables. Centerline offset at last check: ' + Math.abs(pos.x - deck.x).toFixed(1) + ' m (limit 17.5 m).' : 'Late touchdown. The hook was already past the last cable.',
+        missReason: wire || ground.surface!=='carrier' ? null : completed
+          ? 'Hook missed to the side. Last offset was ' + Math.abs(pos.x - deck.x).toFixed(1) + ' m (limit 17.5 m).'
+          : 'Late touchdown. The hook was already past the last cable.',
         bolterCount: this.bolterCount,
         missionSuccess: true,
-        ...this.scoreRecovery(wire, stats, systems),
+        ...this.scoreRecovery(wire, baseReport, systems),
         coachTip: this.generateCoachTip('LANDED', { title, sinkRateMs, rollDeg, wire, iasKts, fuelPct: systems.fuelPct }, systems),
       };
       return this.lastOutcome;
@@ -480,10 +536,12 @@ export class RunwayLandingSystem {
         return systems.hullPct < 80
           ? 'Textbook #3 wire under battle damage — watch peak G-loads during egress.'
           : report.fuelPct <= 22
-            ? 'Crisp #3 wire below bingo fuel — disciplined fuel recovery!'
-            : report.fuelPct <= 30
+            ? 'Caught #3 below bingo fuel. Cut afterburner earlier to keep a reserve for a second approach.'
+            : report.sinkRateMs >= 3.4
+              ? 'Good #3 wire. Ease the descent just over the deck. Under 3.4 m/s earns a perfect arrest.'
+              : report.fuelPct <= 30
               ? 'Crisp #3 wire right above bingo fuel — tight throttle discipline!'
-              : 'Centerline #3 wire arrestment! Try PRO 6-DOF or crosswind Act II.';
+              : 'Smooth #3 wire. Try the same approach in PRO with manual roll control.';
       }
       // On northbound CV-14 approach, WIRE_WORLD_Z = [748, 764, 780, 796]: #4 is stern/short, #1/#2 are bow/long!
       if (report.wire === 4) {
@@ -524,10 +582,19 @@ export class RunwayLandingSystem {
   }
 
   scoreRecovery(wire, stats, systems, bonus = null) {
-    const points = { Recovery: 70, ['Wire ' + (wire || '—')]: [0,6,12,20,12][wire || 0],
-      Kills: Math.min(10, stats.kills * 5), 'Hull <70%': systems.hullPct < 70 ? -10 : 0 };
+    const base=stats.touchdown?.site==='airbase';
+    const hullLost = (systems.launchHullPct ?? 100) - systems.hullPct;
+    const precision=base?(Math.abs(stats.touchdown.x)<=9?8:4)+(stats.sinkRateMs<3.4?8:4):0;
+    const points = { Recovery: 70, [base?'Runway':'Wire ' + (wire || '—')]: base?precision:[0,6,12,20,12][wire || 0],
+      Kills: Math.min(10, stats.kills * 5), 'Hull loss >30': hullLost > 30 ? -10 : 0 };
     if (bonus !== null) points.Bonus = bonus ? 10 : 0;
+    if(stats.chain>=2)points['Clean ×'+stats.chain]=Math.min(5,stats.chain-1);
     const score = Object.values(points).reduce((sum,n) => sum+n,0);
-    return { points, score, grade: score >= 92 ? 'S' : score >= 82 ? 'A' : score >= 70 ? 'B' : 'C' };
+    return { points, score, grade: score >= 92 && bonus!==false ? 'S' : score >= 82 ? 'A' : score >= 70 ? 'B' : 'C' };
   }
 }
+
+export {
+  predictCarrierTouchdown, HOOK_OFFSET, WIRE_HALF_SPAN, CRASH_REASONS,
+  RunwayLandingSystem,
+};

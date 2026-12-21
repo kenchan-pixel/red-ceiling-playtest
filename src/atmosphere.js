@@ -26,6 +26,28 @@ function tileNoise(u, v, freq, seed) {
   return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
+function cloudField() {
+  // Tiled density and detail, shared by high cirrus and the illuminated cloud deck.
+  const side=512, pixels=new Uint8Array(side*side*4);
+  for (let y=0; y<side; y++) for (let x=0; x<side; x++) {
+    const u=x/side, v=y/side, p=(y*side+x)*4;
+    const broad=tileNoise(u,v,4,41)*.56+tileNoise(u,v,8,89)*.44;
+    const fine=tileNoise(u,v,16,33)*.52+tileNoise(u,v,32,19)*.28+
+               tileNoise(u,v,64,37)*.14+tileNoise(u,v,128,91)*.06;
+    pixels[p]=Math.round(255*(.57*broad+.43*fine));
+    pixels[p+1]=Math.round(255*fine);
+    pixels[p+2]=Math.round(255*broad);
+    pixels[p+3]=255;
+  }
+  const tex=new THREE.DataTexture(pixels,side,side);
+  tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+  tex.generateMipmaps=true;
+  tex.magFilter=THREE.LinearFilter;
+  tex.minFilter=THREE.LinearMipmapLinearFilter;
+  tex.needsUpdate=true;
+  return tex;
+}
+
 function createCloudPuffTexture() {
   // Seeded 4-octave tileable FBM sculpted cloud puff: warm sunlit crown, cool shaded base.
   const size = 256;
@@ -47,13 +69,13 @@ function createCloudPuffTexture() {
         tileNoise(u, v, 8, 23) * 0.28 +
         tileNoise(u, v, 16, 41) * 0.14 +
         tileNoise(u, v, 32, 67) * 0.06;
-      const mask = Math.max(0, Math.min(1, (1.02 - rad + (n - 0.48) * 0.62) * 1.55));
+      const mask = Math.max(0, Math.min(1, (.84 - rad + (n - 0.48) * 1.04) * 2.15));
       const alpha = Math.pow(mask, 1.35);
-      const sunShade = Math.max(0, Math.min(1, 0.72 - ny * 0.38 + (n - 0.5) * 0.25));
+      const sunShade = Math.max(0, Math.min(1, 0.59 - ny * 0.75 + (n - 0.5) * 0.84));
       const idx = (y * size + x) * 4;
-      d[idx] = Math.round(182 + sunShade * 70);
-      d[idx + 1] = Math.round(198 + sunShade * 54);
-      d[idx + 2] = Math.round(218 + sunShade * 36);
+      d[idx] = Math.round(105 + sunShade * 150);
+      d[idx + 1] = Math.round(141 + sunShade * 114);
+      d[idx + 2] = Math.round(185 + sunShade * 70);
       d[idx + 3] = Math.round(alpha * 226);
     }
   }
@@ -87,6 +109,9 @@ export class AtmosphereSystem {
       uSunColor: { value: new THREE.Color('#ffe0b3') },
       uSunDir: { value: new THREE.Vector3(-0.42, 0.24, -0.87).normalize() },
       uAurora: { value: 0.42 },
+      uCrimson: { value: 0 },
+      uClouds: { value: cloudField() },
+      uWeather: { value: .35 },
       uTime: { value: 0.0 },
     };
 
@@ -109,6 +134,9 @@ export class AtmosphereSystem {
         uniform vec3 uSunColor;
         uniform vec3 uSunDir;
         uniform float uAurora;
+        uniform float uCrimson;
+        uniform sampler2D uClouds;
+        uniform float uWeather;
         uniform float uTime;
         varying vec3 vWorldDir;
 
@@ -125,18 +153,30 @@ export class AtmosphereSystem {
 
           // Sun halo and crisp disc.
           float sunDot = max(dot(d, normalize(uSunDir)), 0.0);
-          col += uSunColor * pow(sunDot, 8.0) * 0.28;
-          col += uSunColor * pow(sunDot, 120.0) * 0.72;
-          col += uSunColor * smoothstep(0.9965, 0.9988, sunDot) * 1.45;
+          float glow=pow(sunDot,44.);
+          col += uSunColor * (pow(sunDot, 8.0)*.16 + glow*.38 + pow(sunDot,580.)*.86);
+          if(h>.003) {
+            vec2 cirrus = d.xz / (.055+h) * vec2(.19,.39);
+            cirrus.x += uTime*.001;
+            vec3 n=texture2D(uClouds,cirrus*.44).rgb;
+            vec3 wisps=texture2D(uClouds,cirrus + n.gb*.20).rgb;
+            float density = n.b*.42 + n.r*.18 + wisps.r*.40;
+            float veil = smoothstep(.44-uWeather*.17,.72,density) * smoothstep(.004,.11,h);
+            float bounce=clamp((.65-density)*3.+glow*.45,0.,1.);
+            vec3 highCloud = mix(uMid*.43,uSunColor*(.73+glow*.56),bounce);
+            col=mix(col,highCloud,veil*(.64+uWeather*.27));
+          }
+          col += uSunColor * (pow(sunDot,1900.)*1.6+smoothstep(.99969,.99984,sunDot)*5.)*(1.-uWeather*.87);
 
           // Striated vertical polar aurora curtains (high-frequency filaments).
           if (uAurora > 0.01 && d.y > 0.05) {
             float sway = sin(d.z * 5.2 + uTime * 0.12) * 0.8 + sin(d.x * 4.5 - uTime * 0.08) * 0.5;
             float curtain = smoothstep(0.25, 0.94, sin(d.x * 16.0 + sway * 3.0) * 0.65 + sin(d.x * 31.0 - d.z * 12.0 + uTime * 0.14) * 0.35);
-            float ray = 0.65 + 0.35 * sin(d.x * 84.0 + d.z * 48.0);
+            float ray = .28 + texture2D(uClouds,vec2(d.x*2.8+d.z*.88+sway*.14,d.y*.45)).g;
             float band = smoothstep(0.08, 0.26, d.y) * (1.0 - smoothstep(0.32, 0.72, d.y));
             vec3 auroraCol = mix(vec3(0.18, 0.96, 0.72), vec3(0.36, 0.56, 1.0), clamp((d.y - 0.12) * 2.2, 0.0, 1.0));
-            col += auroraCol * curtain * ray * band * uAurora * 0.38;
+            auroraCol=mix(auroraCol,mix(vec3(1.,.04,.08),vec3(.61,.07,.93),band),uCrimson);
+            col += auroraCol * curtain * ray * band * uAurora * (0.38+uCrimson*.55);
           }
 
           gl_FragColor = vec4(col, 1.0);
@@ -198,6 +238,8 @@ export class AtmosphereSystem {
     this.skyUniforms.uSunColor.value.set(preset.sunColor);
     this.skyUniforms.uSunDir.value.set(preset.sunDir[0], preset.sunDir[1], preset.sunDir[2]).normalize();
     this.skyUniforms.uAurora.value = preset.auroraIntensity ?? 0;
+    this.skyUniforms.uCrimson.value = preset.crimson?1:0;
+    this.skyUniforms.uWeather.value = preset.cloudOpacity ?? .5;
 
     this.sunLight.color.set(preset.sunColor);
     this.sunLight.intensity = preset.sunIntensity;
@@ -244,7 +286,7 @@ export class AtmosphereSystem {
       for (let p = 0; p < puffs; p++) {
         const mat = new THREE.SpriteMaterial({
           map: this.cloudTex,
-          color: preset.id === 'DUSK_STRIKE' ? '#f0c4a8' : preset.id === 'POLAR_NIGHT' ? '#36586e' : '#e4eef7',
+          color: preset.id === 'DUSK_STRIKE' ? '#f0c4a8' : preset.id === 'POLAR_NIGHT' ? '#36586e' : preset.id === 'BLIZZARD' ? '#b69498':'#e4eef7',
           transparent: true,
           opacity: (preset.cloudOpacity ?? 0.55) * (0.65 + rand() * 0.35),
           depthWrite: false,

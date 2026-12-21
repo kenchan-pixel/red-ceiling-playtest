@@ -3,13 +3,12 @@
 import { PHYSICS_CONSTANTS } from './aerodynamics.js';
 import { RECOVERY_SITES } from './missions-data.js';
 
-const CANNON_SUB_CYCLE = ['control', 'fuelSys', 'engine', 'radar'];
-
-export class SystemsManager {
+class AirframeDamageAndFuel {
   constructor(spec) {
     this.spec = spec;
+    this.engineIsolated = false;
     this.fuelPct = 100;
-    this.hullPct = 100;
+    this.hullPct = this.launchHullPct = 100;
     this.subsystems = { engine: 100, control: 100, fuelSys: 100, radar: 100 };
     this.fuelLeakRate = 0;
     this.maxGSeen = 1.0;
@@ -25,9 +24,11 @@ export class SystemsManager {
     this.hitCause = null;
   }
 
+
   reset(fuelStart = 100) {
+    this.engineIsolated = false;
     this.fuelPct = fuelStart;
-    this.hullPct = 100;
+    this.hullPct = this.launchHullPct = 100;
     this.subsystems = { engine: 100, control: 100, fuelSys: 100, radar: 100 };
     this.fuelLeakRate = 0;
     this.maxGSeen = 1.0;
@@ -43,9 +44,11 @@ export class SystemsManager {
     this.hitCause = null;
   }
 
+
   refuelAndRepair() {
+    this.engineIsolated = false;
     this.fuelPct = 100;
-    this.hullPct = 100;
+    this.hullPct = this.launchHullPct = 100;
     this.subsystems = { engine: 100, control: 100, fuelSys: 100, radar: 100 };
     this.fuelLeakRate = 0;
     this.bingoFuel = false;
@@ -55,6 +58,32 @@ export class SystemsManager {
     this.ammoGun = this.spec.ammoGun;
     this.ammoMissile = this.spec.ammoMissile;
     this.ammoFlare = this.spec.ammoFlare;
+  }
+
+  startDamaged() {
+    // Inherited damage affects flight, but only new losses count against the pilot.
+    this.hullPct = this.launchHullPct = 61;
+    this.subsystems.engine=54;
+    this.subsystems.control=72;
+    this.subsystems.fuelSys=36;
+    this.refreshLeak();
+  }
+
+  refreshLeak(){
+    this.fuelLeakRate=this.engineIsolated?0:Math.max(0,65-this.subsystems.fuelSys)*.36/65*(this.spec.leakScale??1);
+  }
+
+  get canIsolate(){return !this.engineIsolated && this.fuelLeakRate>0}
+
+  isolateFeed(){
+    if(!this.canIsolate)return false;
+    this.engineIsolated=true;
+    this.refreshLeak();
+    return true;
+  }
+
+  get fuelScale(){
+    return this.spec.fuelBurnScale*100/this.spec.tank*(this.engineIsolated?.65:1);
   }
 
   applyDamage(amount, cause = 'COMBAT HIT', targetSub = null) {
@@ -83,18 +112,33 @@ export class SystemsManager {
       clampSub('engine', amount * 0.6);
       clampSub('control', amount * 0.6);
     }
-    this.fuelLeakRate = this.subsystems.fuelSys < 65 ? ((65 - this.subsystems.fuelSys) / 65) * 0.36 : 0;
+    this.refreshLeak();
   }
 
   getPerformanceFactors() {
     const s = this.subsystems;
     return {
-      thrustScale: s.engine >= 70 ? 1.0 : 0.62 + (s.engine / 70) * 0.38,
-      abAllowed: s.engine >= 40 && this.fuelPct > 0,
+      thrustScale: this.engineIsolated ? .65 : s.engine >= 70 ? 1.0 : 0.62 + (s.engine / 70) * 0.38,
+      abAllowed: !this.engineIsolated && s.engine >= 40 && this.fuelPct > 0,
       controlScale: s.control >= 70 ? 1.0 : 0.66 + (s.control / 70) * 0.34,
       rollDrift: s.control < 60 ? ((60 - s.control) / 60) * 0.22 : 0,
-      lockRateScale: s.radar >= 60 ? 1.0 : 0.52 + (s.radar / 60) * 0.48,
+      lockRateScale: (s.radar >= 60 ? 1.0 : 0.52 + (s.radar / 60) * 0.48)*(this.spec.seekerScale??1),
     };
+  }
+
+  // Percent of the fitted tank consumed per second. Also drives the recovery
+  // estimates, so a leak, feed cut, engine choice or tank refit changes both.
+  burnRate(throttle,ab=false) {
+    const power=Math.max(0,Math.min(1,throttle));
+    const engine=ab?1.65:power>.72?.34+(power-.72)*.75:.14+power/.72*.2;
+    return engine*this.fuelScale+this.fuelLeakRate;
+  }
+
+  recoveryFuel(physics,seconds) {
+    const trap=this.fuelPct-this.burnRate(physics.throttle,physics.afterburner)*Math.max(0,seconds);
+    // One estimated 45-second carrier pattern. 8 s climb, 27 s turn, 10 s final.
+    const circuit=8*this.burnRate(1)+27*this.burnRate(.72)+10*this.burnRate(.38);
+    return {trap,second:trap-circuit,circuit};
   }
 
   update(dt, physics, isActiveFlight) {
@@ -105,18 +149,8 @@ export class SystemsManager {
       this.gBlackout = Math.max(0, this.gBlackout - dt * 2.0);
       return;
     }
-
-    // Realistic fuel consumption curve rewarding throttle discipline + fuel-system leak penalty.
-    let burnPerSec;
-    if (physics.afterburner && this.fuelPct > 0) {
-      burnPerSec = 1.65;
-    } else if (physics.throttle > 0.72) {
-      burnPerSec = 0.34 + ((physics.throttle - 0.72) / 0.28) * 0.21;
-    } else {
-      burnPerSec = 0.14 + (physics.throttle / 0.72) * 0.2;
-    }
-    this.fuelLeakRate = this.subsystems.fuelSys < 65 ? ((65 - this.subsystems.fuelSys) / 65) * 0.36 : 0;
-    this.fuelPct = Math.max(0, this.fuelPct - (burnPerSec * this.spec.fuelBurnScale * 100 / this.spec.tank + this.fuelLeakRate) * dt);
+    this.refreshLeak();
+    this.fuelPct=Math.max(0,this.fuelPct-this.burnRate(physics.throttle,physics.afterburner)*dt);
     this.bingoFuel = this.fuelPct <= 22;
 
     // Sustained Over-G structural & subsystem fatigue above 8.8 G threshold.
@@ -149,7 +183,7 @@ export class SystemsManager {
     const dCarrier = Math.hypot(physics.position.x - carrier.x, physics.position.z - carrier.z);
     const dBase = Math.hypot(physics.position.x - base.x, physics.position.z - base.z);
     const cruiseSpeedMs = Math.max(125, Math.min(220, physics.speedMs || 165));
-    const cruiseBurnPerSec = 0.34 * this.spec.fuelBurnScale * 100 / this.spec.tank + this.fuelLeakRate;
+    const cruiseBurnPerSec = this.burnRate(.72);
     const rsvCarrier = Math.round(this.fuelPct - (cruiseBurnPerSec * (dCarrier / cruiseSpeedMs) + 4.0));
     const rsvBase = Math.round(this.fuelPct - (cruiseBurnPerSec * (dBase / cruiseSpeedMs) + 4.0));
 
@@ -197,3 +231,6 @@ export class SystemsManager {
     };
   }
 }
+
+const CANNON_SUB_CYCLE = ['control', 'fuelSys', 'engine', 'radar'];
+export { AirframeDamageAndFuel, AirframeDamageAndFuel as SystemsManager };

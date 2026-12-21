@@ -4,18 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0a121a">
-  <title>RED CEILING — Tactical Naval Aviation</title>
+  <title>WIRE THREE — Tactical Naval Aviation</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <div id="game-shell">
-    <canvas id="gl-canvas" aria-label="Red Ceiling 3D Flight View"></canvas>
+    <canvas id="gl-canvas" aria-label="Wire Three 3D Flight View"></canvas>
     <canvas id="hud-canvas" aria-label="Tactical Flight HUD"></canvas>
 
     <!-- Compact Top Bar (always clean, non-blocking) -->
     <header id="top-bar" class="top-bar">
       <div class="top-left">
-        <span class="brand-tag">RED CEILING</span>
+        <span class="brand-tag">WIRE THREE</span>
         <span id="hud-sortie-label" class="sortie-chip">FREE FLIGHT</span>
       </div>
       <div class="top-right">
@@ -41,6 +41,18 @@
       </div>
     </aside>
 
+    <aside id="orders-in-flight" aria-label="Flight commands" hidden>
+      <div id="wing-flight" hidden>
+        <button type="button" id="wing-open" aria-expanded="false" aria-controls="wing-actions"></button>
+        <div id="wing-actions" hidden>
+          <button type="button" data-wing="1"><b>1</b> COVER <small>DECOY · 12 S</small></button>
+          <button type="button" data-wing="2"><b>2</b> ATTACK <small>TARGET · 2.8 KM</small></button>
+          <button type="button" data-wing="3"><b>3</b> JAM SAM <small>EMITTERS · 8 S</small></button>
+          <button type="button" data-wing="4"><b>4</b> REJOIN <small>FORM UP</small></button>
+        </div>
+      </div>
+      <button id="feed-cut" type="button" hidden></button>
+    </aside>
     <!-- Radio / Tactical Callout Strip (brief, unobtrusive) -->
     <div id="radio-banner" class="radio-banner hidden" aria-live="polite">
       <span id="radio-callsign" class="radio-callsign">BOREALIS TOWER</span>
@@ -54,10 +66,10 @@
           <div>
             <div class="menu-kicker-row">
               <div class="menu-kicker">OPERATION: BOREAL CEILING // CV-14 BOREALIS</div>
-              <span id="app-version" class="version-badge">v2.0</span>
+              <span id="app-version" class="version-badge">v3.0</span>
             </div>
-            <h1 class="menu-title">RED <span>CEILING</span></h1>
-            <p class="menu-subtitle">BOREAL STRAIT &nbsp; / &nbsp; NAVAL AIR WING 14</p>
+            <h1 class="menu-title">WIRE <span>THREE</span></h1>
+            <p class="menu-subtitle">6 CAMPAIGNS &nbsp; / &nbsp; 30 MISSIONS &nbsp; / &nbsp; ENDLESS</p>
           </div>
           <div class="aircraft-badge">
             <div id="badge-code" class="badge-code">VX-17</div>
@@ -87,10 +99,11 @@
           <div aria-live="polite"><b id="brief-name"></b><p id="brief-task"></p></div>
           <button class="btn-ghost" id="practice-final" type="button">PRACTICE LANDING</button>
         </div>
+        <button type="button" id="flight-map-link" aria-label="Campaign map and mission briefing"></button>
         <div id="progress"></div><div id="sortie-grid" class="sortie-grid"></div>
         <details class="flight-school"><summary>FLIGHT SCHOOL &nbsp; / &nbsp; Launch · Combat · Landing</summary>
-          <section><p><b>01 &nbsp; LAUNCH</b>Max throttle + AB, then CATAPULT or Space. Pull the stick down or hold S as you leave the bow. Climb at 10°, then retract gear and flaps.</p>
-          <p><b>02 &nbsp; INTERCEPT</b>Bank toward the red arrow. Hold 310–370 KT for tighter turns. Keep the target ahead until locked, then press MSL or R. Use FLARE or X against incoming missiles.</p>
+          <section><p><b>01 &nbsp; LAUNCH</b><span class="school-stick">Slide the right throttle to 85%. Tap CATAPULT, then pull the left stick down. Level at 10°, tap GEAR and FLAP. Tap PAUSE for controls.</span><span class="school-key">Hold Shift to 85% or tap Tab for afterburner. Press Space, then hold S at the bow. Level at 10°, tap G and F to clean up. Z reduces power. Press P to see all controls.</span></p>
+          <p><b>02 &nbsp; INTERCEPT</b>Bank toward the red arrow. Keep the speed needle in the green band to turn tighter. Hold the target ahead until locked, then use MSL or R. Use FLARE or X and turn to evade.</p>
           <p><b>03 &nbsp; RECOVER</b>Approach CV-14 from the south, heading 000°. Lower gear and flaps. Aim for two white and two red lights at 140–160 KT. Keep sink below 7.2 m/s. Power up at contact for a second chance if the hook misses.</p></section>
         </details>
 
@@ -118,11 +131,49 @@
       </div>
     </section>
 
+    <template id="pilot-keys">
+      <div class="pilot-keys">
+        <section><strong>01 &nbsp; FLIGHT</strong>
+          <div><kbd>S W</kbd> Nose up / down</div><div><kbd>A D</kbd> Roll left / right</div>
+          <div><kbd>Q E</kbd> Rudder</div><div><kbd>Shift Z</kbd> Power + / −</div>
+          <div><kbd>Tab</kbd> Afterburner</div><div><kbd>B</kbd> Airbrake</div>
+          <div><kbd>F G</kbd> Flaps / gear & hook</div>
+        </section>
+        <section><strong>02 &nbsp; COMBAT</strong>
+          <div><kbd>Space</kbd> Launch / gun</div><div><kbd>T</kbd> Cycle target</div>
+          <div><kbd>R</kbd> Missile / drop</div><div><kbd>X</kbd> Flares</div>
+          <div><kbd>1 2</kbd> Cover / attack</div><div><kbd>3 4</kbd> Jam / rejoin</div>
+          <div><kbd>H</kbd> Isolate fuel leak</div>
+        </section>
+        <section><strong>03 &nbsp; VIEW</strong>
+          <div><kbd>C</kbd> Chase / cockpit</div><div><kbd>V</kbd> Track target</div>
+          <div><kbd>L</kbd> Hold to look back</div><div><kbd>M</kbd> Easy / Pro</div>
+          <div><kbd>P</kbd> Pause / resume</div><div><kbd>Esc</kbd> Settings</div>
+          <div><kbd>↑↓ ←→</kbd> Pitch / roll</div>
+        </section>
+      </div>
+      <p class="pilot-mouse">Wheel to throttle · Left click to fire · Right click to launch or drop</p>
+    </template>
     <!-- Pause Overlay -->
     <section id="pause-overlay" class="overlay center-overlay hidden">
       <div class="modal-card compact-card">
         <div class="modal-title">SORTIE PAUSED</div>
         <div class="modal-sub" id="pause-sortie-info">CV-14 // Boreal Strait</div>
+        <div id="pause-keys"></div>
+        <div class="stick-brief pilot-keys">
+          <section><strong>01 &nbsp; LEFT STICK</strong>
+            <div><kbd>↓</kbd> Lift nose</div><div><kbd>↑</kbd> Dive</div>
+            <div><kbd>← →</kbd> Bank to turn</div><div><kbd>YAW</kbd> Fine alignment</div>
+          </section>
+          <section><strong>02 &nbsp; RIGHT RAIL</strong>
+            <div><kbd>SLIDE</kbd> Throttle</div><div><kbd>AB</kbd> Afterburner</div>
+            <div><kbd>BRK</kbd> Hold to slow</div><div><kbd>GEAR</kbd> Gear &amp; hook</div>
+          </section>
+          <section><strong>03 &nbsp; TACTICS</strong>
+            <div><kbd>FIRE</kbd> Hold for guns</div><div><kbd>MSL</kbd> Launch on lock</div>
+            <div><kbd>FLARE</kbd> Decoy &amp; turn</div><div><kbd>FLAP</kbd> Land at 140–160 KT</div>
+          </section>
+        </div>
         <div class="modal-actions">
           <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
           <button id="btn-restart-paused" class="btn-ghost" type="button">RESTART</button>
@@ -138,10 +189,11 @@
         <div class="modal-header-row">
           <div class="modal-title-group">
             <div class="modal-title">AVIONICS &amp; CONTROL SETTINGS</div>
-            <span id="settings-version" class="modal-version">v2.0</span>
+            <span id="settings-version" class="modal-version">v3.0</span>
           </div>
           <button id="btn-settings-close" class="btn-ghost small-btn" type="button">DONE</button>
         </div>
+        <details id="keys-help"><summary>KEYBOARD &amp; MOUSE &nbsp; / &nbsp; Pilot controls</summary></details>
         <div class="settings-grid">
           <label class="setting-item">
             <span>Flight Mode</span>
@@ -216,10 +268,39 @@
 
     <!-- Non-Obstructing Debrief / Black-Box Overlay (preserves live 3D aircraft/carrier/crash view) -->
     <dialog id="orders">
-      <div id="bay-id"></div><div class="ops-body">
+      <div id="bay-id"></div><div id="bay-loadout"></div>
+      <div id="bay-comparison"></div><div id="bay-refit"></div>
+      <button type="button" id="refit-refund"></button>
+      <button type="button" id="refit-ace"></button>
+      <div id="ops-map">
+        <canvas id="chart" width="1320" height="980" aria-label="Boreal Strait mission route and threats"></canvas>
+        <div id="ops-chart-title"></div>
+        <nav id="ops-theatres" aria-label="Campaign command"></nav>
+        <button id="ops-log" type="button" aria-controls="logged-flight" aria-expanded="false" hidden>
+          <strong></strong><span><b class="log-name"></b><small class="log-stats"></small></span>
+          <span><b class="log-trap"></b><small class="log-sink"></small></span>
+          <canvas width="342" height="84" aria-label="Altitude and speed at recovery"></canvas>
+          <em>FDR &nbsp; ↗</em>
+        </button>
+        <div id="logged-flight" hidden>
+          <button type="button" aria-label="Close last flight data">BACK TO MAP &nbsp; ×</button>
+          <details><summary></summary>
+            <canvas width="720" height="148" aria-label="Radio altitude and speed before contact"></canvas>
+            <input type="range" min="0" step="1" aria-label="Seconds before contact">
+            <output></output>
+          </details>
+          <p id="log-detail"></p>
+        </div>
+        <button id="quick-refit" type="button" aria-label="Inspect and upgrade this aircraft in the hangar"></button>
+      </div>
+      <nav id="ops-sorties" aria-label="Select a sortie"></nav>
+      <div class="ops-body">
+        <div id="ops-index"></div>
+        <button id="ops-locked" type="button" hidden></button>
         <small id="ops-meta"></small><h2 id="ops-title"></h2>
-        <canvas id="chart" width="700" height="180"></canvas><ol id="ops-route"></ol>
+        <ol id="ops-route"></ol><div id="ops-hint" aria-live="polite"></div>
         <p id="ops-bonus"></p>
+        <div id="ops-support" hidden></div>
         <div id="ops-fit"></div>
         <div id="ops-fleet"></div>
         <div id="bars"></div><p id="ops-spec"></p><div id="ops-points"></div><div id="ops-mods"></div>
@@ -228,22 +309,33 @@
     </dialog>
     <section id="debrief-overlay" class="debrief-overlay hidden" aria-live="polite">
       <div class="debrief-card">
-        <div class="debrief-hero-row">
-          <div>
-            <div id="debrief-kicker" class="debrief-kicker">CV-14 RECOVERY TELEMETRY</div>
-            <div id="debrief-hero-wire" class="debrief-hero-wire">3-WIRE</div>
+        <div class="report-body">
+          <header class="report-head">
+            <div id="debrief-kicker"></div>
+            <h2 id="debrief-title"></h2>
+            <div id="debrief-hero-wire"></div>
+            <div id="debrief-hero-grade"></div>
+          </header>
+          <div class="report-contact">
+            <canvas id="report-map" width="172" height="236" aria-label="Stern view showing hook position at touchdown and the wire caught"></canvas>
+            <div id="debrief-stats"></div>
           </div>
-          <div id="debrief-hero-grade" class="debrief-hero-grade">S</div>
+          <p id="debrief-detail"></p>
+          <div id="grade-meter"></div>
+          <div id="score-lines"></div>
+          <div id="debrief-coach" class="hidden"></div>
+          <details id="recorder" hidden>
+            <summary>FLIGHT DATA</summary>
+            <canvas width="720" height="148" aria-label="Radio altitude and speed before contact"></canvas>
+            <input type="range" min="0" step="1" aria-label="Seconds before contact">
+            <output></output>
+          </details>
+          <button id="claim-refit" type="button" hidden></button>
         </div>
-        <h2 id="debrief-title" class="debrief-title">3-WIRE PERFECT ARREST</h2>
-        <p id="debrief-detail" class="debrief-detail"></p>
-        <div id="debrief-coach" class="debrief-coach hidden"></div>
-        <div id="grade-meter"></div><div id="score-lines"></div>
-        <div class="debrief-stats" id="debrief-stats"></div>
         <div class="debrief-actions">
-          <button id="btn-debrief-retry" class="btn-primary" type="button">FLY AGAIN</button>
-          <button id="btn-debrief-next" class="btn-accent hidden" type="button">NEXT SORTIE</button>
-          <button id="btn-debrief-menu" class="btn-ghost" type="button">SORTIE MENU</button>
+          <button id="btn-debrief-menu" type="button">SORTIES</button>
+          <button id="btn-debrief-retry" type="button">FLY AGAIN</button>
+          <button id="btn-debrief-next" class="hidden" type="button">NEXT SORTIE</button>
         </div>
       </div>
     </section>

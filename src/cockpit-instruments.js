@@ -1,7 +1,7 @@
 // 3D physical illuminated cockpit with glare shield, HUD glass combiner, and 3 live CanvasTexture MFDs.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { RECOVERY_SITES } from './missions-data.js';
+import { plotScope } from './flight-displays.js';
 
 function createMfdCanvas() {
   const canvas = document.createElement('canvas');
@@ -14,6 +14,45 @@ function createMfdCanvas() {
   return { canvas, ctx, tex };
 }
 
+const polar=(a,r)=>[Math.sin(a)*r,-Math.cos(a)*r];
+function line(ctx,x,y,u,v,color,w=2) {
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(u,v);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke();
+}
+
+// Electromechanical reserve instrument with a calibrated 270-degree sweep.
+function standbyGauge({ctx,tex},value,label,unit,lo,hi,caution,danger,readout,caption,hot) {
+  ctx.fillStyle='#13212a';ctx.fillRect(0,0,256,256);
+  ctx.save();ctx.translate(128,108);
+  const theta=v=>-2.34+4.68*THREE.MathUtils.clamp((v-lo)/(hi-lo),0,1);
+  const rim=ctx.createLinearGradient(0,-105,0,105);
+  rim.addColorStop(0,'#76878a');rim.addColorStop(.32,'#29363e');
+  rim.addColorStop(.64,'#0f171a');rim.addColorStop(1,'#455661');
+  ctx.fillStyle=rim;ctx.beginPath();ctx.arc(0,0,105,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#06121b';ctx.beginPath();ctx.arc(0,0,96,0,Math.PI*2);ctx.fill();
+  ctx.textAlign='center';
+  for(let i=0;i<=40;i++){
+    const v=lo+(hi-lo)*i/40,a=theta(v),major=!(i%5);
+    const color=v>=danger?'#ff5347':v>=caution?'#ffbe4a':'#c3e0d9';
+    line(ctx,...polar(a,major?73:83),...polar(a,91),color,major?3.8:2.2);
+    if(major){
+      ctx.font='bold 16px Consolas,monospace';ctx.fillStyle=color;
+      const [x,y]=polar(a,62);ctx.fillText(String(Math.round(v)),x,y+5,36);
+    }
+  }
+  ctx.fillStyle='#8db4c7';ctx.font='bold 15px Consolas,monospace';
+  ctx.fillText(label,0,-29);
+  ctx.fillStyle='#c9e4eb';ctx.fillText(unit,0,34);
+  ctx.fillStyle='#012531';ctx.fillRect(-38,45,76,28);
+  ctx.font='bold 25px Consolas,monospace';ctx.fillStyle=hot?'#ffad55':'#61ffd1';
+  ctx.fillText(readout,0,67,70);
+  const a=theta(value);line(ctx,...polar(a,-18),...polar(a,82),'#ffbd58',5);
+  ctx.fillStyle='#9eb6ba';ctx.beginPath();ctx.arc(0,0,10,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#20272b';ctx.beginPath();ctx.arc(0,0,6,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+  ctx.fillStyle=hot?'#ffb952':'#82e5c5';ctx.font='bold 22px Consolas,monospace';ctx.textAlign='center';
+  ctx.fillText(caption,128,244,230);tex.needsUpdate=true;
+}
+
 export class CockpitInstruments {
   constructor(parentNode) {
     this.root = new THREE.Group();
@@ -23,16 +62,17 @@ export class CockpitInstruments {
     this.leftMfd = createMfdCanvas();
     this.centerMfd = createMfdCanvas();
     this.rightMfd = createMfdCanvas();
+    this.gauges = [createMfdCanvas(),createMfdCanvas()];
     this.updateTimer = 0;
 
     this.buildCockpitStructure();
   }
 
   buildCockpitStructure() {
-    const dashMat = new THREE.MeshStandardMaterial({ color: '#16202b', roughness: 0.86, metalness: 0.18 });
-    const frameMat = new THREE.MeshStandardMaterial({ color: '#263646', roughness: 0.50, metalness: 0.56 });
+    const dashMat = new THREE.MeshStandardMaterial({ color: '#20303d', emissive: '#0e141c', roughness: 0.86, metalness: 0.18 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: '#3c4c5c', emissive:'#17232d', roughness: 0.50, metalness: 0.56 });
     const boltMat = new THREE.MeshStandardMaterial({ color: '#8ca0b3', roughness: 0.32, metalness: 0.82 });
-    const keyMat = new THREE.MeshStandardMaterial({ color: '#1c2834', roughness: 0.65, metalness: 0.35 });
+    const keyMat = new THREE.MeshStandardMaterial({ color: '#79868c', emissive:'#30444b', roughness: 0.65, metalness: 0.35 });
 
     // Low-slung instrument console recessed behind the 3 glowing MFDs for panoramic forward view.
     const dash = new THREE.Mesh(new THREE.BoxGeometry(2.50, 0.48, 0.44), dashMat);
@@ -53,11 +93,19 @@ export class CockpitInstruments {
       sill.position.set(s * 1.14, 0.96, -2.35);
       this.root.add(sill);
 
-      const arch = new THREE.Mesh(new THREE.BoxGeometry(0.025, 1.15, 0.025), frameMat);
-      arch.position.set(s * 1.24, 1.56, -2.55);
-      arch.rotation.z = s * 0.22;
-      arch.rotation.x = 0.20;
-      this.root.add(arch);
+      const bow = new THREE.Group();
+      bow.position.set(s*1.116,1.53,-2.745);
+      bow.rotation.z=s*.19;bow.rotation.x=-.05;
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(.056,1.35,.062),dashMat);
+      const lip=new THREE.Mesh(new THREE.BoxGeometry(.009,1.35,.017),frameMat);
+      lip.position.set(-s*.03,0,.02);
+      bow.add(rail,lip);
+      for(const y of [-.39,-.31,.26,.34]){
+        const fastener=new THREE.Mesh(new THREE.CylinderGeometry(.009,.008,.014,6),boltMat);
+        fastener.rotation.x=Math.PI/2;fastener.position.set(0,y,.033);
+        bow.add(fastener);
+      }
+      this.root.add(bow);
     }
 
     // Frameless holographic HUD combiner glass (no top steel bar blocking the horizon/runway).
@@ -151,6 +199,37 @@ export class CockpitInstruments {
     buildScreen(0.0, 0.89, -2.74, 0.0, this.centerMfd);
     buildScreen(0.46, 0.90, -2.72, -0.14, this.rightMfd);
 
+    // Independent standby dials and ribbed side consoles, with lit panel lines.
+    const seam=new THREE.MeshBasicMaterial({color:'#547579'});
+    const caution=new THREE.MeshBasicMaterial({color:'#f8b345'});
+    for(const s of [-1,1]){
+      const wing=new THREE.Group();
+      wing.position.set(.86*s,.899,-2.716);wing.rotation.y=-s*.195;
+      const bed=new THREE.Mesh(new THREE.BoxGeometry(.315,.346,.044),frameMat);
+      wing.add(bed);
+      const dial=new THREE.Mesh(new THREE.PlaneGeometry(.282,.303),
+        new THREE.MeshBasicMaterial({map:this.gauges[s<0?0:1].tex}));
+      dial.position.z=.025;wing.add(dial);
+      for(const x of [-.147,.147])for(const y of [-.161,.161]){
+        const screw=new THREE.Mesh(boltGeo,boltMat);
+        screw.position.set(x,y,.025);wing.add(screw);
+      }
+      const rib=new THREE.Mesh(new THREE.BoxGeometry(.006,.335,.006),seam);
+      rib.position.set(-s*.16,0,.02);wing.add(rib);
+      for(let i=0;i<7;i++){
+        const rib=new THREE.Mesh(new THREE.BoxGeometry(.052,.018,.022),i===0?caution:keyMat);
+        rib.position.set(s*.2,.126-.041*i,.025);wing.add(rib);
+      }
+      this.root.add(wing);
+      const seamLine=new THREE.Mesh(new THREE.BoxGeometry(.72,.003,.009),seam);
+      seamLine.position.set(s*.58,1.16,-2.656);this.root.add(seamLine);
+      for(let i=0;i<5;i++){
+        const hatch=new THREE.Mesh(new THREE.BoxGeometry(.022,.009,.04),caution);
+        hatch.position.set(s*(.887+i*.032),1.155,-2.706);hatch.rotation.y=s*.29;
+        this.root.add(hatch);
+      }
+    }
+
     // Physical glowing 3-green gear status LEDs with metallic collars along right glare-shield lip.
     this.gearLeds = [];
     const collarGeo = new THREE.CylinderGeometry(0.022, 0.024, 0.016, 10);
@@ -216,9 +295,11 @@ export class CockpitInstruments {
     ctx.rotate(THREE.MathUtils.degToRad(p.rollDeg));
     const pitchOffset = THREE.MathUtils.clamp(p.pitchDeg, -35, 35) * 3.0;
 
-    ctx.fillStyle = '#145a9e';
+    const sky = ctx.createLinearGradient(0,-118+pitchOffset,0,pitchOffset);
+    sky.addColorStop(0,'#073266');sky.addColorStop(1,'#308dc0');ctx.fillStyle = sky;
     ctx.fillRect(-240, -240 + pitchOffset, 480, 240);
-    ctx.fillStyle = '#5e3d1e';
+    const earth = ctx.createLinearGradient(0,pitchOffset,0,115+pitchOffset);
+    earth.addColorStop(0,'#a96e32');earth.addColorStop(1,'#452927');ctx.fillStyle = earth;
     ctx.fillRect(-240, pitchOffset, 480, 240);
 
     ctx.strokeStyle = '#ffffff';
@@ -237,8 +318,28 @@ export class CockpitInstruments {
       ctx.moveTo(-26, y);
       ctx.lineTo(26, y);
       ctx.stroke();
+      ctx.fillStyle='#dbf0f6';ctx.font='bold 13px Consolas,monospace';
+      ctx.fillText(String(Math.abs(deg)),32,y+4);
     }
     ctx.restore();
+
+    for(let n=-60;n<=60;n+=10){
+      const a=n*Math.PI/180;
+      const [x1,y1]=polar(a,n%30?75:69),[x2,y2]=polar(a,83);
+      line(ctx,128+x1,105+y1,128+x2,105+y2,'#e2edfa',n%30?1.5:3);
+    }
+    ctx.save();ctx.translate(128,105);ctx.rotate(p.rollDeg*Math.PI/180);
+    ctx.beginPath();ctx.moveTo(-6,-63);ctx.lineTo(6,-63);ctx.lineTo(0,-73);
+    ctx.fillStyle='#ffcf64';ctx.fill();ctx.restore();
+    ctx.fillStyle='#032135e8';ctx.fillRect(13,74,44,62);ctx.fillRect(199,74,44,62);
+    for(let n=0;n<10;n++){
+      const y=79+6*n;
+      line(ctx,17,y,17+(n%3===0?11:5),y,'#77d7ed',1.5);
+      line(ctx,238,y,238-(n%3===0?11:5),y,'#77d7ed',1.5);
+    }
+    ctx.fillStyle='#cfeaf9';ctx.font='bold 16px Consolas,monospace';
+    ctx.fillText(Math.round(p.iasKts),23,110,33);
+    ctx.fillText(Math.round(p.altitudeFt),200,110,34);
 
     // Fixed aircraft bore symbol.
     ctx.strokeStyle = '#ffb84d';
@@ -267,101 +368,26 @@ export class CockpitInstruments {
   }
 
   drawCenterRadar(sim) {
-    const { ctx, tex } = this.centerMfd;
-    const p = sim.physics;
-    ctx.fillStyle = '#041214';
-    ctx.fillRect(0, 0, 256, 256);
-
-    const cx = 128;
-    const cy = 128;
-    ctx.strokeStyle = 'rgba(94, 255, 200, 0.34)';
-    ctx.lineWidth = 1.6;
-    for (const r of [36, 72, 106]) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.stroke();
+    const {ctx,tex}=this.centerMfd;
+    const m=sim.mission,s=sim.systems;
+    ctx.fillStyle='#03161b';ctx.fillRect(0,0,256,256);
+    const range=plotScope(ctx,sim,116,127,97);
+    const threat=sim.warnings.missileInbound;
+    ctx.font='bold 18px Consolas,monospace';
+    ctx.fillStyle='#8cffe1';ctx.fillText(range?'TAC   '+range+' KM':'VISUAL NAV',12,23);
+    ctx.fillStyle=threat?'#ff5464':m.seekerLocked?'#ffc76a':'#9ddefd';
+    ctx.fillText(!range?'NO DATA':threat?'MSL WARN':m.seekerLocked?'IR LOCK':'RWR CLR',155,23,92);
+    // Stores ladder reads the actual pylons and gun magazine.
+    for(let i=0;i<sim.spec.ammoMissile;i++){
+      ctx.fillStyle=s.ammoMissile>i?'#ffca66':'#27505b';
+      ctx.fillRect(224,203-i*21,16,15);
     }
-
-    // Deterministic rotating sweep beam driven by simulation atmosphere clock.
-    const angle = ((sim.atmosphere?.time ?? 0) * 2.8) % (Math.PI * 2);
-    ctx.strokeStyle = 'rgba(94, 255, 200, 0.85)';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(angle) * 106, cy + Math.sin(angle) * 106);
-    ctx.stroke();
-
-    const hdgRad = THREE.MathUtils.degToRad(p.headingDeg);
-    const cosH = Math.cos(hdgRad);
-    const sinH = Math.sin(hdgRad);
-    const rangeScale = 104 / 6500;
-
-    const plot = (wx, wz, color, label, shape = 'square') => {
-      const dx = wx - p.position.x;
-      const dz = wz - p.position.z;
-      const rx = (dx * cosH + dz * sinH) * rangeScale;
-      const ry = (dx * -sinH + dz * cosH) * rangeScale;
-      const d = Math.hypot(rx, ry);
-      const scale = d > 98 ? 98 / d : 1;
-      const px = cx + rx * scale;
-      const py = cy + ry * scale;
-
-      ctx.fillStyle = color;
-      if (shape === 'tri') {
-        ctx.beginPath();
-        ctx.moveTo(px, py - 6);
-        ctx.lineTo(px - 6, py + 5);
-        ctx.lineTo(px + 6, py + 5);
-        ctx.closePath();
-        ctx.fill();
-      } else if (shape === 'circle') {
-        ctx.beginPath();
-        ctx.arc(px, py, 6, 0, Math.PI * 2);
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      } else {
-        ctx.fillRect(px - 4, py - 4, 8, 8);
-      }
-      ctx.font = 'bold 12px Consolas, monospace';
-      ctx.fillText(label, px + 8, py + 4);
-    };
-
-    plot(RECOVERY_SITES.carrier.x, RECOVERY_SITES.carrier.z, '#5effc8', 'CV14');
-    plot(RECOVERY_SITES.airbase.x, RECOVERY_SITES.airbase.z, '#4db8ff', 'BASE');
-
-    for (const enemy of sim.mission.enemies) {
-      if (enemy.alive) plot(enemy.mesh.root.position.x, enemy.mesh.root.position.z, '#ff4757', 'B', 'tri');
-    }
-    for (const tgt of sim.mission.strikeTargets) {
-      if (tgt.alive) plot(tgt.mesh.position.x, tgt.mesh.position.z, '#ffb84d', 'T', 'square');
-    }
-    for (const z of (sim.mission.reconZones ?? [])) {
-      if (!z.done) plot(z.x, z.z, '#5effc8', 'R', 'circle');
-    }
-    for (const a of (sim.mission.escortAssets ?? [])) {
-      if (a.alive && a.mesh) plot(a.mesh.position.x, a.mesh.position.z, '#2dff8a', 'ESC', 'square');
-    }
-
-    // Center player chevron.
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 8);
-    ctx.lineTo(cx - 6, cy + 7);
-    ctx.lineTo(cx + 6, cy + 7);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.font = 'bold 16px Consolas, monospace';
-    ctx.fillStyle = '#5effc8';
-    ctx.fillText(`HDG ${String(Math.round(p.headingDeg)).padStart(3, '0')}`, 12, 22);
-    ctx.fillStyle = sim.warnings.missileInbound ? '#ff4757' : '#ffb84d';
-    ctx.fillText(sim.warnings.missileInbound ? 'MSL WARN' : 'RWR CLR', 150, 22);
-
-    ctx.strokeStyle = '#38d8a8';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(3, 3, 250, 250);
-    tex.needsUpdate = true;
+    ctx.font='bold 17px Consolas,monospace';
+    ctx.fillStyle='#ffcf81';ctx.fillText('IR '+s.ammoMissile,11,244);
+    ctx.fillStyle='#d4f5fb';ctx.fillText('GUN '+s.ammoGun,78,244);
+    ctx.fillStyle='#72f6db';ctx.fillText('FLR '+s.ammoFlare,181,244,66);
+    ctx.lineWidth=3;ctx.strokeStyle='#38d8a8';ctx.strokeRect(3,3,250,250);
+    tex.needsUpdate=true;
   }
 
   drawRightEngine(sim) {
@@ -371,29 +397,31 @@ export class CockpitInstruments {
     ctx.fillStyle = '#07121a';
     ctx.fillRect(0, 0, 256, 256);
 
-    ctx.font = 'bold 18px Consolas, monospace';
-    ctx.fillStyle = '#5effc8';
-    ctx.fillText('ENG / SYS', 16, 26);
-
-    const n1 = Math.round(45 + p.throttle * 55 + (p.afterburner ? 12 : 0));
-    ctx.fillStyle = '#d7ecf8';
-    ctx.font = 'bold 18px Consolas, monospace';
-    ctx.fillText(`N1 L ${n1}%`, 16, 54);
-    ctx.fillText(`N1 R ${n1}%`, 16, 78);
-
-    // Fuel bar.
-    ctx.fillStyle = s.bingoFuel || s.fuelLeakRate > 0.05 ? '#ff4757' : '#5effc8';
-    ctx.fillText(`FUEL ${Math.round(s.fuelPct)}%`, 16, 108);
-    ctx.strokeStyle = '#5effc8';
-    ctx.strokeRect(16, 114, 224, 14);
-    ctx.fillRect(18, 116, 220 * (s.fuelPct / 100), 10);
-
-    // Hull bar.
-    ctx.fillStyle = s.hullPct < 45 ? '#ff4757' : '#4db8ff';
-    ctx.fillText(`HULL ${Math.round(s.hullPct)}%`, 16, 149);
-    ctx.strokeStyle = '#4db8ff';
-    ctx.strokeRect(16, 155, 224, 14);
-    ctx.fillRect(18, 157, 220 * (s.hullPct / 100), 10);
+    const n1=Math.round(45+p.throttle*55+(p.afterburner?12:0));
+    for(const i of [0,1]){
+      const rpm=i&&s.engineIsolated?0:i?Math.round(n1*s.getPerformanceFactors().thrustScale):n1;
+      const x=68+i*120;
+      ctx.lineWidth=8;
+      for(const [part,color] of [[1,'#193d4c'],[rpm/115,rpm>100?'#ffb43d':'#60ffe0']]){
+        ctx.strokeStyle=color;ctx.beginPath();
+        ctx.arc(x,64,43,2.56,2.56+4.31*part);ctx.stroke();
+      }
+      ctx.textAlign='center';ctx.font='bold 17px Consolas,monospace';
+      ctx.fillStyle='#a5d4e6';ctx.fillText(i?'R N1':'L N1',x,56);
+      ctx.fillStyle=rpm?'#f0fffb':'#ff6550';ctx.font='bold 25px Consolas,monospace';
+      ctx.fillText(rpm?rpm+'%':'CUT',x,83);
+    }
+    ctx.textAlign='left';ctx.font='bold 19px Consolas,monospace';
+    const rows=[['FUEL',s.fuelPct,s.bingoFuel||s.fuelLeakRate>.05?'#ff784d':'#5effc8'],
+      ['HULL',s.hullPct,s.hullPct<45?'#ff4757':'#64bdff']];
+    rows.forEach(([label,value,color],row)=>{
+      const y=115+34*row;
+      ctx.fillStyle=color;ctx.fillText(label+' '+Math.round(value)+'%',16,y);
+      for(let i=0;i<26;i++){
+        ctx.fillStyle=i<Math.round(value*.26)?color:'#193d4d';
+        ctx.fillRect(16+8.7*i,y+5,7.4,9);
+      }
+    });
 
     // 4 color-coded subsystem status pills (ENG / CTL / TNK / RDR).
     const subs = s.subsystems ?? { engine: 100, control: 100, fuelSys: 100, radar: 100 };
@@ -444,6 +472,11 @@ export class CockpitInstruments {
     this.drawLeftPFD(sim);
     this.drawCenterRadar(sim);
     this.drawRightEngine(sim);
+    const p=sim.physics,s=sim.systems;
+    standbyGauge(this.gauges[0],p.iasKts,'IAS','KTS',0,800,520,680,Math.round(p.iasKts),
+      'M '+p.mach.toFixed(2)+'   '+p.gLoad.toFixed(1)+' G',p.stalling||s.overG);
+    standbyGauge(this.gauges[1],p.vsiFpm/1000,'VSI','FT/M ×1K',-8,8,6,8,(p.vsiFpm/1000).toFixed(1),
+      'RALT '+Math.round(p.radarAltFt)+' FT',p.radarAltFt<100&&!p.gearDown);
 
     const gColor = sim.physics.gearDown ? '#2dff8a' : '#263440';
     for (const led of this.gearLeds) led.color.set(gColor);

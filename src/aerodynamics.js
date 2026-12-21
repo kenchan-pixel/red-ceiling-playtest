@@ -4,7 +4,22 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { KTS_TO_MS, M_TO_FT, MS_TO_KTS } from './missions-data.js';
 
-export const PHYSICS_CONSTANTS = {
+function turnEfficiency(iasKts, spec) {
+  const peak = spec.cornerSpeedKts ?? PHYSICS_CONSTANTS.cornerPeakKts;
+  if (iasKts < 95) return 0.16;
+  if (iasKts < peak - 30) {
+    const t = (iasKts - 95) / (peak - 30 - 95);
+    return 0.16 + 0.80 * Math.pow(t, 0.85);
+  }
+  if (iasKts <= peak + 30) {
+    const d = Math.abs(iasKts - peak) / 30;
+    return 1.0 - d * 0.04;
+  }
+  const excess = Math.min(1, (iasKts - peak - 30) / 290);
+  return 0.96 - excess * 0.42;
+}
+
+const PHYSICS_CONSTANTS = {
   cleanStallKts: 125,
   flapsStallKts: 98,
   cornerMinKts: 310,
@@ -23,7 +38,7 @@ const LOCAL_RIGHT = new THREE.Vector3(1, 0, 0);
 const LOCAL_UP = new THREE.Vector3(0, 1, 0);
 const BASE_DRAG_COEFF = 0.00048;
 
-export class FlightPhysics {
+class FlightPhysics {
   constructor(spec) {
     this.spec = spec;
     this.position = new THREE.Vector3(0, 200, 0);
@@ -92,20 +107,11 @@ export class FlightPhysics {
     this.wingSweepDeg = this.spec.wingSweepMinDeg ?? 28;
     this.simTime = 0;
     this.updateTelemetry(0);
+    this.turnEfficiency = this.computeTurnEfficiency(speedKts);
   }
 
   computeTurnEfficiency(iasKts) {
-    if (iasKts < 95) return 0.16;
-    if (iasKts < PHYSICS_CONSTANTS.cornerMinKts) {
-      const t = (iasKts - 95) / (PHYSICS_CONSTANTS.cornerMinKts - 95);
-      return 0.16 + 0.84 * Math.pow(t, 0.85);
-    }
-    if (iasKts <= PHYSICS_CONSTANTS.cornerMaxKts) {
-      const d = Math.abs(iasKts - PHYSICS_CONSTANTS.cornerPeakKts) / 30;
-      return 1.0 - d * 0.04;
-    }
-    const excess = Math.min(1, (iasKts - PHYSICS_CONSTANTS.cornerMaxKts) / 290);
-    return 0.96 - excess * 0.42;
+    return turnEfficiency(iasKts, this.spec);
   }
 
   getBasisAttitude() {
@@ -193,6 +199,12 @@ export class FlightPhysics {
         targetPitchRate += (THREE.MathUtils.degToRad(0.8) - currentPitchRad) * 0.85;
       }
     }
+
+    // Unequal thrust pushes the nose towards the failed starboard powerplant.
+    // EASY trims most of the deflection. PRO leaves counter-rudder to the pilot.
+    const asymmetric = systemsState.engineIsolated ? 1 : Math.max(0,70-(systemsState.subsystems?.engine??100))/175;
+    targetYawRate -= asymmetric * this.throttle * (isEasy?.006:.046);
+    targetRollRate -= asymmetric * this.throttle * (isEasy?.024:.044);
 
     // Deterministic stall physics driven by simulation clock (never performance.now()).
     this.stalling = iasKts < stallSpeedKts && this.position.y > groundHeight + 2.5;
@@ -329,3 +341,5 @@ export class FlightPhysics {
     return WORLD_UP;
   }
 }
+
+export { turnEfficiency, PHYSICS_CONSTANTS, FlightPhysics };

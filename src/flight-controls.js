@@ -358,6 +358,8 @@ export class FlightControls {
     if (code === 'KeyV') this.actions.add('padlock');
     if (code === 'KeyP') this.actions.add('pause');
     if (code === 'KeyM') this.actions.add('toggleMode');
+    if (/^Digit[1-4]$/.test(code)) this.actions.add('wing'+code.at(-1));
+    if (code === 'KeyH') this.actions.add('isolate');
   }
 
   handleKeyUp(e) {
@@ -380,7 +382,7 @@ export class FlightControls {
   }
 
   handleMouseDown(e) {
-    if (this.modalOpen) return;
+    if (this.modalOpen || e.target?.closest?.('button,dialog,input,select,summary')) return;
     if (e.button === 0) {
       this.pointer.lmb = true;
       this.actions.add('fireOrCatapult');

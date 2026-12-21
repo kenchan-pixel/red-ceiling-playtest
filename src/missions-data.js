@@ -1,17 +1,6 @@
-// Data-driven campaign definitions, aircraft specs, and weather presets for RED CEILING.
+import { assembleCampaigns, expeditionSorties, expeditionOrders } from './campaigns.js';
 
-export const FT_TO_M = 0.3048;
-export const M_TO_FT = 3.28084;
-export const MS_TO_KTS = 1.943844;
-export const KTS_TO_MS = 1 / MS_TO_KTS;
-
-// Lightweight recovery site coordinates so fuel/cockpit modules avoid importing terrain-generator.js.
-export const RECOVERY_SITES = {
-  carrier: { label: 'CV-14', x: 0, z: 780 },
-  airbase: { label: 'BASE', x: 0, z: -9800 },
-};
-
-export const AIRCRAFT_SPECS = {
+const AIRCRAFT_SPECS = {
   'vx-17': {
     id: 'vx-17',
     code: 'VX-17',
@@ -52,7 +41,7 @@ export const AIRCRAFT_SPECS = {
     maxRollRate: 2.55,
     maxYawRate: 0.65,
     radarStealthFactor: 1.0,
-    tank: 100, armour: 1, acceleration: 1.24, missileSpeed: 620, strikeDamage: 110, specialty: "Fast missile · one hit on aces",
+    tank: 100, armour: 1, acceleration: 1.24, missileSpeed: 620, strikeDamage: 110, specialty: "Air intercept · 150 damage",
     fuelBurnScale: 1.15,
     ammoGun: 520,
     ammoMissile: 6,
@@ -83,26 +72,41 @@ export const AIRCRAFT_SPECS = {
   },
 };
 
-export const WEATHER_PRESETS = {
+const FT_TO_M = 0.3048;
+const M_TO_FT = 3.28084;
+const MS_TO_KTS = 1.943844;
+const KTS_TO_MS = 1 / MS_TO_KTS;
+
+// Lightweight recovery site coordinates so fuel/cockpit modules avoid importing terrain-generator.js.
+const RECOVERY_SITES = {
+  carrier: { label: 'CV-14', x: 0, z: 780 },
+  airbase: { label: 'BASE', x: 0, z: -9800 },
+};
+
+function getSortieById(id) {
+  return CAMPAIGN_SORTIES.find(s=>s.id===id) ?? CAMPAIGN_SORTIES[0];
+}
+
+const WEATHER_PRESETS = {
   ARCTIC_DAWN: {
     id: 'ARCTIC_DAWN',
     label: 'Arctic Dawn',
-    zenith: '#0e223d',
-    mid: '#2c547a',
-    horizon: '#d89b72',
-    sunColor: '#ffe0b3',
-    sunDir: [-0.42, 0.24, -0.87],
-    fogColor: '#56708a',
-    fogDensity: 0.000155,
-    hemiSky: '#9ec8ec',
+    zenith: '#102442',
+    mid: '#42658c',
+    horizon: '#ffc492',
+    sunColor: '#ffcf91',
+    sunDir: [-0.174, 0.111, -0.98],
+    fogColor: '#9ab4c5',
+    fogDensity: 0.000246,
+    hemiSky: '#c2d9ff',
     hemiGround: '#243546',
-    sunIntensity: 2.65,
+    sunIntensity: 3.65,
     rimColor: '#68d4ff',
     rimIntensity: 0.85,
-    cloudCount: 38,
-    cloudBaseY: 640,
+    cloudCount: 23,
+    cloudBaseY: 875,
     cloudSpreadY: 180,
-    cloudOpacity: 0.56,
+    cloudOpacity: 0.32,
     auroraIntensity: 0.42,
     waterDeep: '#092433',
     waterShallow: '#1f5566',
@@ -112,18 +116,18 @@ export const WEATHER_PRESETS = {
   HIGH_OVERCAST: {
     id: 'HIGH_OVERCAST',
     label: 'High Overcast',
-    zenith: '#213447',
-    mid: '#4d6578',
-    horizon: '#9eb2c2',
-    sunColor: '#f2f6fa',
+    zenith: '#0b315d',
+    mid: '#317eb5',
+    horizon: '#b8d8e9',
+    sunColor: '#ffedd2',
     sunDir: [0.32, 0.66, -0.68],
-    fogColor: '#788fa1',
+    fogColor: '#82acc7',
     fogDensity: 0.00019,
-    hemiSky: '#c7d6e3',
-    hemiGround: '#24313d',
-    sunIntensity: 1.85,
+    hemiSky: '#d6e7f3',
+    hemiGround: '#7b90af',
+    sunIntensity: 2.35,
     rimColor: '#90c2e8',
-    rimIntensity: 0.55,
+    rimIntensity: 1.18,
     cloudCount: 68,
     cloudBaseY: 430,
     cloudSpreadY: 190,
@@ -162,16 +166,16 @@ export const WEATHER_PRESETS = {
   BLIZZARD: {
     id: 'BLIZZARD',
     label: 'Blizzard Dusk',
-    zenith: '#1d2d3d',
-    mid: '#4d6578',
-    horizon: '#a4bccb',
-    sunColor: '#e4f1fb',
-    sunDir: [0.18, 0.28, -0.94],
-    fogColor: '#7f98ab',
-    fogDensity: 0.00032,
-    hemiSky: '#c6dff2',
-    hemiGround: '#324455',
-    sunIntensity: 2.05,
+    zenith: '#191c31',
+    mid: '#3b445f',
+    horizon: '#ef8659',
+    sunColor: '#ff9d53',
+    sunDir: [-0.121, 0.085, -0.99],
+    fogColor: '#78849e',
+    fogDensity: 0.00046,
+    hemiSky: '#abc0dd',
+    hemiGround: '#2d3244',
+    sunIntensity: 2.7,
     rimColor: '#8ad4ff',
     rimIntensity: 1.25,
     cloudCount: 80,
@@ -220,7 +224,7 @@ function flight(label, callsign, formation, headingDeg=180) {
   }))};
 }
 const airborne = (y,z,headingDeg=0)=>({startMode:'AIRBORNE',startState:{x:0,y,z,headingDeg,speedKts:350}});
-export const CAMPAIGN_SORTIES = [
+const originalSorties = [
   {
     id: 'sortie-01',
     code: '01',
@@ -434,12 +438,12 @@ export const CAMPAIGN_SORTIES = [
     },
   },
   {
-    id: 'sortie-05',
+    id: 'sortie-05', reconOnly: true,
     code: '05',
     act: 'ACT II',
     title: 'SILENT EYE',
     subtitle: 'Night Recon · Searchlight Evasion · 750 FT Ceiling',
-    description: 'Nighttime polar fjord recon beneath 750 FT. Hold inside 3 cyan recon zones while evading sweeping searchlight towers, then trap on CV-14.',
+    description: 'Nighttime harbour recon beneath 750 FT. Hold inside 3 cyan recon zones while evading sweeping searchlight towers, then trap on CV-14.',
     weather: 'POLAR_NIGHT',
     locked: false,
     startMode: 'DECK_READY',
@@ -448,7 +452,7 @@ export const CAMPAIGN_SORTIES = [
     phases: [
       {
         type: 'RECON_HOLD',
-        label: 'RECON 3 FJORD ZONES UNDER 750 FT (AVOID SEARCHLIGHTS)',
+        label: 'SCAN 3 HARBOUR ZONES <750 FT',
         radarCeilingFt: 750,
         zones: [
           { id: 'RECON-1', x: -60, y: 125, z: -1800, radius: 220, holdSec: 3.5 },
@@ -472,11 +476,12 @@ export const CAMPAIGN_SORTIES = [
     ],
     radioIntro: {
       callsign: 'AWACS HALCYON',
-      text: 'Polar night recon — stay under 750 FT and orbit all 3 cyan zones while dodging sweeping searchlights.',
+      text: 'Blackout recon — stay under 750 FT and orbit all 3 cyan zones while dodging sweeping searchlights.',
     },
   },
   {
     id: 'sortie-06',
+    wingSupport:true,
     code: '06',
     act: 'ACT II',
     title: 'IRON UMBRELLA',
@@ -523,11 +528,12 @@ export const CAMPAIGN_SORTIES = [
   },
   {
     id: 'sortie-07',
+    wingSupport:true,
     code: '07',
     act: 'ACT II',
     title: 'LIFELINE ESCORT',
     subtitle: 'Allied Tanker Escort · Multi-Axis Defense',
-    description: 'Escort allied transport tanker LIFELINE-1 north through the strait while intercepting 3 incoming raiders including an Arctic Ace.',
+    description: 'Escort allied transport tanker LIFELINE-1 north through the strait while intercepting 3 incoming raiders including a high ace.',
     weather: 'ARCTIC_DAWN',
     locked: false,
     startMode: 'AIRBORNE',
@@ -562,10 +568,10 @@ export const CAMPAIGN_SORTIES = [
     id: 'sortie-08',
     code: '08',
     act: 'ACT II',
-    title: 'GLACIER CONVOY',
-    subtitle: 'Wave-Top 600 FT Anti-Ship · Blizzard Trap',
-    description: 'Skim blizzard waves under 600 FT to sink 3 armed naval frigates with cannon or IR missiles, then arrest aboard pitching CV-14.',
-    weather: 'BLIZZARD',
+    title: 'CALDERA CONVOY',
+    subtitle: 'Wave-top strike · Volcanic island chain',
+    description: 'Skim the breakers under 600 FT to sink 3 armed naval frigates with cannon or IR missiles, then arrest aboard pitching CV-14.',
+    weather: 'DUSK_STRIKE',
     locked: false,
     startMode: 'AIRBORNE',
     startState: { x: -120, y: 120, z: -1100, headingDeg: 0, speedKts: 345 },
@@ -584,7 +590,7 @@ export const CAMPAIGN_SORTIES = [
       },
       {
         type: 'RUNWAY_RECOVERY',
-        label: 'CONVOY SUNK — TRAP ON CV-14 IN BLIZZARD',
+        label: 'RECOVER AT CV-14 IN THE SWELL',
         preferredSite: 'carrier',
         requiredSite: 'carrier',
         requireWire: true,
@@ -598,6 +604,7 @@ export const CAMPAIGN_SORTIES = [
   },
   {
     id: 'sortie-09',
+    wingSupport:true,
     code: '09',
     act: 'ACT III',
     title: 'WHITE-OUT SCRAMBLE',
@@ -610,6 +617,7 @@ export const CAMPAIGN_SORTIES = [
   },
   {
     id: 'sortie-10',
+    wingSupport:true,
     code: '10',
     act: 'ACT III',
     title: 'CITADEL BREACH',
@@ -643,17 +651,60 @@ export const CAMPAIGN_SORTIES = [
     radioIntro:{callsign:"CV-14",text:"Hull at 61%. Clear the rearguard and bring her home before the tanks run dry."},locked:false,...airborne(490,-8000,180),fuelStart:34,phases:[
       flight('BREAK THROUGH THE REARGUARD','ASH',[[-260,390,-4800],[300,510,-4300]],0),trap],
   },
+  {
+    id:'sortie-13',code:'13',act:'SPEC OPS',title:'WET CONTACT',special:true,
+    subtitle:'Aerial refuelling · Formation flight',weather:'ARCTIC_DAWN',fuelStart:16,
+    description:'Close from behind. Match 225 KT and hold at the hose to take on 32% fuel.',
+    locked:false,startMode:'AIRBORNE',startState:{x:0,y:660,z:-540,headingDeg:0,speedKts:296},
+    radioIntro:{callsign:'TIDE-6',text:'Join on the hose. Close at 290 KT, then brake to 225 KT inside 110 m.'},
+    phases:[{type:'TANKER_JOIN',label:'JOIN TIDE-6 · MATCH 225 KT',tanker:{x:0,y:668,z:-995,speedKts:225}},recover],
+  },
+  {
+    id:'sortie-14',code:'14',act:'SPEC OPS',title:'LIFE DROP',special:true,
+    subtitle:'Air rescue · Two drifting crews',weather:'DUSK_STRIKE',fuelStart:55,
+    description:'Follow the smoke. Release a survival pack when its predicted impact passes over each raft.',
+    locked:false,startMode:'AIRBORNE',startState:{x:0,y:105,z:-680,headingDeg:0,speedKts:259},
+    radioIntro:{callsign:'RESCUE',text:'Smoke marks both crews. Stay low. Drop when the predictor turns green.'},
+    phases:[{type:'RESCUE_DROP',label:'DELIVER TWO SURVIVAL PACKS',rafts:[
+      {x:-38,z:-2680,callsign:'GULL-1'},{x:60,z:-6050,callsign:'GULL-2'}]},recover],
+  },
+  {
+    id:'sortie-15',code:'15',act:'SPEC OPS',title:'RAZOR RUN',special:true,
+    subtitle:'Time trial · Two lines through each gate',weather:'ARCTIC_DAWN',fuelStart:49,
+    description:'Choose the tall cyan line or the low gold gate for a two-second credit. Beat 35 seconds.',
+    locked:false,startMode:'AIRBORNE',startState:{x:0,y:144,z:-340,headingDeg:0,speedKts:320},
+    radioIntro:{callsign:'MARSHAL',text:'One gate per pair. Gold saves two seconds. Last split stops the clock.'},
+    phases:[{type:'CORRIDOR_RINGS',label:'RACE 8 SPLITS · GOLD SAVES 2 S',timeTrial:true,par:35,
+      rings:[-1140,-1950,-2760,-3620,-4560,-5450,-6410,-7380].map((z,i)=>({
+        x:[66,4,-72,34,15,60,-40,-120][i],y:154+(i%3)*13,z,radius:79,
+      }))},recover],
+  },
+  {
+    id:'sortie-16',code:'16',act:'SPEC OPS',title:'BLACK LANTERN',special:true,
+    subtitle:'Night rescue · Counterattack · Carrier trap',weather:'POLAR_NIGHT',fuelStart:43,
+    description:'Slip under radar, supply the downed pilot, clear the hunters and catch a cable.',
+    locked:false,startMode:'AIRBORNE',startState:{x:0,y:101,z:-7470,headingDeg:180,speedKts:304},
+    radioIntro:{callsign:'LANTERN',text:'One pilot below the radar. Drop a survival pack and prepare for pursuit.'},
+    phases:[
+      {type:'RESCUE_DROP',label:'SUPPLY LANTERN · BELOW 500 FT',radarCeilingFt:500,rafts:[{x:48,z:-4880,callsign:'LANTERN'}]},
+      {...flight('BREAK THE HUNTER PAIR','HOUND',[[-175,235,-1580],[275,390,720,'ACE']],0),radarCeilingFt:null},
+      trap,
+    ],
+  },
   {id:'endless',code:'∞',act:'SURVIVAL',title:'ENDLESS SCRAMBLE',subtitle:'Wave survival',
     description:'Clear each wave for fuel and ammunition. Survive as long as possible.',weather:'HIGH_OVERCAST',
     locked:false,...airborne(820,-3400),phases:[flight('WAVE 1 · SURVIVE','WOLF',[[0,780,-6450,'PATROL']])]},
 ];
 
-export function getSortieById(id) {
-  return CAMPAIGN_SORTIES.find((s) => s.id === id) ?? CAMPAIGN_SORTIES[0];
-}
+const CAMPAIGN_SORTIES=assembleCampaigns(originalSorties,expeditionSorties({flight,trap,recover}));
 
 // Optional objectives are shared by the operations board and the flight recorder.
-export const ORDERS = {
+const ORDERS = {
+  ...expeditionOrders,
+  'sortie-13':['vx-17','Low thrust helps hold formation','Fill up in one unbroken contact',g=>g.mission.contactBreaks===0],
+  'sortie-14':['sx-09','Quick corrections on low passes','Deliver both packs without a miss',g=>g.mission.dropMisses===0],
+  'sortie-15':['ix-24','Fastest through the long straights','Finish the race within 35 s',g=>g.mission.trialTime<=35],
+  'sortie-16':['vx-17','Keep spare missiles for the hunters','Avoid radar exposure during rescue',g=>!g.mission.bonusLost],
   'sortie-09':['ix-24','Cut off the second flight','Clear both waves within 120 s',g=>g.mission.interceptTime!=null && g.mission.interceptTime<=120],
   'sortie-10':['vx-17','Heavy missiles crack reactor armour','Keep at least two missiles',g=>g.systems.ammoMissile>=2],
   'sortie-11':['ix-24','One locked hit can down an ace','Keep at least 80% hull',g=>g.systems.hullPct>=80],
@@ -665,5 +716,10 @@ export const ORDERS = {
   'sortie-05': ['sx-09', 'Lower radar signature in the searchlights', 'Return without taking damage', g => g.systems.hullPct >= 100],
   'sortie-06': ['vx-17', 'Eight missiles for seven targets', 'Save at least one missile for the trip home', g => g.systems.ammoMissile > 0],
   'sortie-07': ['ix-24', 'Close on raiders before they reach the tanker', 'Finish with at least 90% hull', g => g.systems.hullPct >= 90],
-  'sortie-08': ['sx-09', 'Low exposure on wave-top runs', 'Catch wire 3 in the storm', (g,r) => r.wire === 3],
+  'sortie-08': ['sx-09', 'Low exposure on wave-top runs', 'Catch wire 3 in the swell', (g,r) => r.wire === 3],
+};
+
+export {
+  AIRCRAFT_SPECS, FT_TO_M, M_TO_FT, MS_TO_KTS,
+  KTS_TO_MS, RECOVERY_SITES, getSortieById, WEATHER_PRESETS, CAMPAIGN_SORTIES, ORDERS,
 };

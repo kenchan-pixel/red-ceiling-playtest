@@ -71,6 +71,7 @@ export class AudioSynth {
       }
       const noiseSrc = this.ctx.createBufferSource();
       noiseSrc.buffer = noiseBuf;
+      this.jetNoise = noiseBuf;
       noiseSrc.loop = true;
 
       this.noiseFilter = this.ctx.createBiquadFilter();
@@ -147,6 +148,29 @@ export class AudioSynth {
     g.connect(this.masterGain);
     osc.start(t);
     osc.stop(t + duration + 0.02);
+  }
+
+  playFlyby(lateral, distance, missile=false) {
+    if (!this.unlocked || !this.ctx || !this.jetNoise) return;
+    const t=this.ctx.currentTime;
+    if (t-(this.lastFlyby??-1)<.32) return;
+    this.lastFlyby=t;
+    const pan=this.ctx.createStereoPanner();
+    const band=this.ctx.createBiquadFilter(), gain=this.ctx.createGain();
+    const noise=this.ctx.createBufferSource();
+    noise.buffer=this.jetNoise;
+    const side=Math.max(-.93,Math.min(.93,lateral/52));
+    const duration=missile?.46:.89;
+    pan.pan.setValueAtTime(side*.3,t);
+    pan.pan.linearRampToValueAtTime(side,t+duration*.42);
+    band.type='bandpass';band.Q.value=missile?2.3:.78;
+    band.frequency.setValueAtTime(missile?3200:1750,t);
+    band.frequency.exponentialRampToValueAtTime(missile?680:160,t+duration);
+    gain.gain.setValueAtTime(.001,t);
+    gain.gain.exponentialRampToValueAtTime(.45*(1-Math.min(115,distance)/166),t+duration*.17);
+    gain.gain.exponentialRampToValueAtTime(.001,t+duration);
+    noise.connect(band).connect(pan).connect(gain).connect(this.masterGain);
+    noise.start(t);noise.stop(t+duration+.01);
   }
 
   playGunShot() {

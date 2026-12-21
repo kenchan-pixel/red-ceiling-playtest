@@ -41,6 +41,8 @@ export class CameraRig {
   update(dt, sim, snap = false) {
     const p = sim.physics;
     this.shake = Math.max(0, this.shake - dt * 3.5);
+    const report=sim.state==='LANDED' || sim.state==='CRASHED';
+    if (!report && this.camera.view?.enabled) this.camera.clearViewOffset();
 
     if (sim.stagedCameraOverride) {
       const ov = sim.stagedCameraOverride;
@@ -59,14 +61,20 @@ export class CameraRig {
     this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, snap ? 1 : 1 - Math.exp(-dt * 5));
     this.camera.updateProjectionMatrix();
 
-    if (sim.state === 'LANDED' || sim.state === 'CRASHED') {
+    if (report) {
+      // Leave the aircraft centred in the unobscured part of the viewport
+      // throughout the orbit, even when the report fills half a phone.
+      const w=sim.hud.width, h=sim.hud.height;
+      const panel=w<=1000||h<=620?Math.min(394,w*.55):Math.min(422,w*.4);
+      if (w>0 && h>0) this.camera.setViewOffset(w,h,Math.floor(panel*.5+w*.01),0,w,h);
+      if (snap) this.orbitAngle=-.72;
       this.orbitAngle += dt * 0.16;
-      const dist = sim.state === 'LANDED' ? 24 : 44;
-      const height = sim.state === 'LANDED' ? 8.5 : 18.0;
+      const dist = sim.state === 'LANDED' ? 19.6 : 38;
+      const height = sim.state === 'LANDED' ? 6.6 : 16;
       const tx = p.position.x + Math.sin(this.orbitAngle) * dist;
       const tz = p.position.z + Math.cos(this.orbitAngle) * dist;
       const ty = p.position.y + height;
-      const lookTarget = p.position.clone().add(new THREE.Vector3(sim.state === 'LANDED' ? 5.5 : 0, 1.4, 0));
+      const lookTarget = p.position.clone().add(new THREE.Vector3(0, 1.0, -1.45));
       if (snap) {
         this.smoothPos.set(tx, ty, tz);
         this.smoothLook.copy(lookTarget);

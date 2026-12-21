@@ -3,6 +3,9 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { FT_TO_M } from './missions-data.js';
+import { buildRadarChain, RELAYS, sweepAzimuth } from './coastal-radar.js';
+import { fitBorealis } from './fleet.js';
+import { sculptRelief, volcanicPlumes, meridianCity, cityRoof } from './theatre-landscapes.js';
 
 export const WORLD_BOUNDS = {
   minX: -4600,
@@ -24,8 +27,8 @@ export const WIRE_WORLD_Z = WIRE_LOCAL_Z.map((lz) => CARRIER_POS.z + lz); // [74
 const TERRAIN_WIDTH = WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX;   // 9200
 const TERRAIN_LENGTH = WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ;  // 14000
 const TERRAIN_CENTER_Z = (WORLD_BOUNDS.minZ + WORLD_BOUNDS.maxZ) * 0.5; // -4600
-const SEG_X = 144;
-const SEG_Z = 192;
+const SEG_X = 288;
+const SEG_Z = 432;
 const CELL_X = TERRAIN_WIDTH / SEG_X;
 const CELL_Z = TERRAIN_LENGTH / SEG_Z;
 
@@ -142,12 +145,33 @@ export function getFjordHalfWidth(z) {
   return widthWithSouth;
 }
 
+function lattice(x, z) {
+  let bits = Math.imul(x, 1597334677) ^ Math.imul(z, 3812015801);
+  bits = Math.imul(bits ^ (bits >>> 16), 2246822519);
+  return ((bits ^ (bits >>> 13)) >>> 0) / 4294967296;
+}
+
+function rockNoise(x, z) {
+  const i = Math.floor(x), k = Math.floor(z);
+  const u = smoothstep01(0,1,x-i), v = smoothstep01(0,1,z-k);
+  const a = lattice(i,k)*(1-u) + lattice(i+1,k)*u;
+  const b = lattice(i,k+1)*(1-u) + lattice(i+1,k+1)*u;
+  return a*(1-v)+b*v;
+}
+
+// Warped ridges make sharp arêtes and broad glacial valleys at different scales.
 function fbmHeight(x, z) {
-  const n1 = Math.sin(x * 0.0011 + 0.4) * Math.cos(z * 0.0009 - 0.3);
-  const n2 = Math.sin(x * 0.0028 - z * 0.0019) * 0.48;
-  const n3 = Math.cos(x * 0.0065 + z * 0.0052) * 0.24;
-  const n4 = Math.abs(Math.sin(x * 0.012 - z * 0.011)) * 0.14;
-  return 0.5 + (n1 * 0.55 + n2 + n3 + n4) * 0.45;
+  let u = x/1240 + rockNoise(x/630,z/780)*.42, v = z/1010;
+  let relief = 0, weight = .55;
+  for (let i=0; i<5; i++) {
+    const a = 1 - Math.abs(rockNoise(u,v)*2-1);
+    relief += a*a*weight;
+    const next = 1.71*u - 1.28*v + 13.8;
+    v = 1.28*u + 1.71*v + 6.3;
+    u = next;
+    weight *= .47;
+  }
+  return relief;
 }
 
 function rawAnalyticalHeight(x, z) {
@@ -171,11 +195,20 @@ function rawAnalyticalHeight(x, z) {
     return -12;
   }
 
-  const wallT = THREE.MathUtils.clamp((distFromCenter - halfW * 0.72) / 280, 0, 1);
-  const cliffProfile = Math.pow(wallT, 0.72);
-  const ridgeBoost = Math.min(1.0, Math.max(0, (distFromCenter - halfW) / 1400));
-  const detail = fbmHeight(x, z);
-  let h = -12 + cliffProfile * (260 + detail * 380) + ridgeBoost * (180 + detail * 340);
+  const side = Math.sign(x - centerX);
+  const spur = rockNoise(side*8.3 + x/920,z/415 + side*1.4);
+  const notch = rockNoise(x/430+13.8,z/144+1.6);
+  const cove = 180*(1-spur)**2 + 52*notch + rockNoise(x/71,z/69)*28;
+  const shore = distFromCenter - halfW*.72 - cove;
+  const detail = fbmHeight(x,z);
+  const apron = smoothstep01(0,80,shore);
+  const face = smoothstep01(12,215+160*notch,shore);
+  const ridge = smoothstep01(160,1030,shore);
+  const silhouette = (.22 + .78*spur) * (70 + 340*detail + 74*notch);
+  let h = -12 + apron*(15+25*notch) + face * silhouette + ridge*(105+680*detail);
+  // Separate rock benches line the valley floor. The pass itself stays navigable.
+  h += face*(1-ridge)*Math.max(0,rockNoise(x/125,z/83)-.45)*80;
+  h = THREE.MathUtils.lerp(-12,h,1-smoothstep01(280,480,z));
 
   if (dxBase < 920 && dzBase < 1260) {
     const bx = THREE.MathUtils.clamp((dxBase - 420) / 500, 0, 1);
@@ -188,7 +221,7 @@ function rawAnalyticalHeight(x, z) {
 }
 
 // Single-source-of-truth heightfield grid shared identically by Three.js mesh AND collision queries!
-const HEIGHT_GRID = new Float32Array((SEG_X + 1) * (SEG_Z + 1));
+let HEIGHT_GRID = new Float32Array((SEG_X + 1) * (SEG_Z + 1));
 for (let iz = 0; iz <= SEG_Z; iz++) {
   const z = WORLD_BOUNDS.minZ + iz * CELL_Z;
   for (let ix = 0; ix <= SEG_X; ix++) {
@@ -197,13 +230,35 @@ for (let iz = 0; iz <= SEG_Z; iz++) {
   }
 }
 
-function sampleGrid(ix, iz) {
-  return HEIGHT_GRID[iz * (SEG_X + 1) + ix];
+const reliefGrids=new Map([['ARCTIC',HEIGHT_GRID]]);
+let activeSector='ARCTIC';
+export function sectorGrid(sector='ARCTIC'){
+  if(reliefGrids.has(sector))return reliefGrids.get(sector);
+  const arctic=reliefGrids.get('ARCTIC');
+  const grid=new Float32Array(arctic.length);
+  for(let iz=0;iz<=SEG_Z;iz++){
+    const z=WORLD_BOUNDS.minZ+iz*CELL_Z,axis=getFjordCenterX(z);
+    for(let ix=0;ix<=SEG_X;ix++){
+      const i=iz*(SEG_X+1)+ix;
+      grid[i]=sculptRelief(sector,WORLD_BOUNDS.minX+ix*CELL_X,z,arctic[i],axis);
+    }
+  }
+  reliefGrids.set(sector,grid);
+  return grid;
 }
 
 // Exact PlaneGeometry two-triangle interpolation matching Three.js vertex winding.
 // PlaneGeometry splits each quad (a=0,0; b=1,0; c=0,1; d=1,1) along diagonal (b - c).
-export function getTerrainHeight(x, z) {
+export function getTerrainHeight(x,z,grid=HEIGHT_GRID) {
+  const ground=heightOnGrid(x,z,grid);
+  if(activeSector==='NEON' && grid===HEIGHT_GRID){
+    const tower=cityRoof(x,z);
+    if(tower)return Math.max(ground,tower);
+  }
+  return ground;
+}
+
+export function heightOnGrid(x,z,grid) {
   if (x < WORLD_BOUNDS.minX || x > WORLD_BOUNDS.maxX || z < WORLD_BOUNDS.minZ || z > WORLD_BOUNDS.maxZ) {
     return -12; // Open ocean outside rendered bounds — zero invisible mountains!
   }
@@ -214,10 +269,9 @@ export function getTerrainHeight(x, z) {
   const u = fx - ix;
   const v = fz - iz;
 
-  const h00 = sampleGrid(ix, iz);
-  const h10 = sampleGrid(ix + 1, iz);
-  const h01 = sampleGrid(ix, iz + 1);
-  const h11 = sampleGrid(ix + 1, iz + 1);
+  const offset=iz*(SEG_X+1)+ix;
+  const h00=grid[offset],h10=grid[offset+1];
+  const h01=grid[offset+SEG_X+1],h11=grid[offset+SEG_X+2];
 
   // Diagonal split matches PlaneGeometry rotated -PI/2 around X (where +v corresponds to +z).
   if (u + v <= 1.0) {
@@ -235,61 +289,42 @@ export function getSurfaceNormal(x, z, out = new THREE.Vector3()) {
   return out.set(hL - hR, 2 * e, hD - hU).normalize();
 }
 
-function createBasaltGrainTexture() {
-  // Proper seeded 512x512 fractured basalt + horizontal sedimentary strata texture (no modulo repeat!).
-  const size = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#c8d4de';
-  ctx.fillRect(0, 0, size, size);
-
-  let seed = 48151623;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  // Sedimentary horizontal mineral bands.
-  for (let y = 0; y < size; y += 3) {
-    const band = 188 + Math.round(Math.sin(y * 0.08) * 18 + (rand() - 0.5) * 28);
-    ctx.fillStyle = `rgb(${band},${band + 4},${band + 10})`;
-    ctx.fillRect(0, y, size, 3);
+// Seamless terrain detail. R is eroded ridges, G is sediment and B is fine scree.
+function createRockTexture() {
+  const n = 512;
+  const pixels = new Uint8Array(n*n*4);
+  for (let y=0; y<n; y++) for (let x=0; x<n; x++) {
+    let ridge=0, dust=0, weight=.47;
+    for (let freq=8; freq<=256; freq*=2) {
+      const u=x/n*freq, v=y/n*freq;
+      const i=Math.floor(u), k=Math.floor(v);
+      const a=smoothstep01(0,1,u-i), b=smoothstep01(0,1,v-k);
+      const ii=(i+1)%freq, kk=(k+1)%freq;
+      const val = (lattice(i,k)*(1-a)+lattice(ii,k)*a)*(1-b) +
+                  (lattice(i,kk)*(1-a)+lattice(ii,kk)*a)*b;
+      ridge += (1-Math.abs(2*val-1))*weight;
+      dust += val*weight;
+      weight *= .55;
+    }
+    const off=4*(y*n+x);
+    pixels[off]=Math.min(255,255*ridge);
+    pixels[off+1]=Math.min(255,255*dust);
+    pixels[off+2]=255*lattice(x,y);
+    pixels[off+3]=255;
   }
-  // Vertical basalt joint fissures.
-  ctx.strokeStyle = 'rgba(62, 74, 86, 0.28)';
-  for (let i = 0; i < 140; i++) {
-    const x0 = rand() * size;
-    const y0 = rand() * size;
-    const h = 18 + rand() * 72;
-    ctx.lineWidth = 1 + rand() * 1.4;
-    ctx.beginPath();
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x0 + (rand() - 0.5) * 8, y0 + h);
-    ctx.stroke();
-  }
-  // Fine rock micro-speckle.
-  for (let i = 0; i < 7500; i++) {
-    const x = Math.floor(rand() * size);
-    const y = Math.floor(rand() * size);
-    const v = 165 + Math.floor(rand() * 82);
-    ctx.fillStyle = `rgba(${v},${v + 3},${v + 7},0.48)`;
-    ctx.fillRect(x, y, 1 + Math.floor(rand() * 3), 1 + Math.floor(rand() * 3));
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(16, 24);
-  return tex;
+  const map = new THREE.DataTexture(pixels,n,n);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.generateMipmaps = true;
+  map.needsUpdate = true;
+  return map;
 }
 
 function createShoreMaskTexture() {
-  // Precompute 128x128 shoreline proximity mask from single-source-of-truth HEIGHT_GRID.
-  const w = 128;
-  const h = 128;
+  // Depth, breaker zone and ridge height used for distant water reflections.
+  const w = (SEG_X+1)*2;
+  const h = (SEG_Z+1)*2;
   const data = new Uint8Array(w * h * 4);
   for (let iz = 0; iz < h; iz++) {
     const z = WORLD_BOUNDS.minZ + (iz / (h - 1)) * TERRAIN_LENGTH;
@@ -308,7 +343,7 @@ function createShoreMaskTexture() {
       const idx = (iz * w + ix) * 4;
       data[idx] = Math.round(prox * 255);
       data[idx + 1] = nearLand * 255;
-      data[idx + 2] = 0;
+      data[idx + 2] = Math.round(THREE.MathUtils.clamp(th*.255,0,255));
       data[idx + 3] = 255;
     }
   }
@@ -402,6 +437,31 @@ function createCarrierDeckTexture() {
   ctx.lineTo(w * 0.70, h - 60);
   ctx.stroke();
 
+  // Worn non-skid in the groove, with conspicuous keep-clear chevrons
+  // outboard of the cable ends. Keep all cues parallel to the real approach.
+  ctx.fillStyle='rgba(8,18,24,.27)';
+  ctx.fillRect(w*.308,410,w*.384,h-465);
+  for(const side of [-1,1]){
+    ctx.save();ctx.translate(w*.5,0);ctx.scale(side,1);
+    ctx.fillStyle='#121f2a';ctx.fillRect(222,1288,29,697);
+    ctx.fillStyle='#ffb93d';
+    for(let y=1292;y<1955;y+=42){
+      ctx.beginPath();ctx.moveTo(224,y);ctx.lineTo(249,y+21);
+      ctx.lineTo(249,y+40);ctx.lineTo(224,y+19);ctx.fill();
+    }
+    for(let y=1590;y<1991;y+=44){
+      ctx.fillStyle='#e6e7d9';ctx.fillRect(206,y,10,31);
+    }
+    ctx.fillStyle='#efefda';
+    for(const y of [1603,1653,1703])ctx.fillRect(109,y,70,26);
+    for(let n=0;n<84;n++){
+      const x=rand()*62+8,y=rand()*322+1445;
+      ctx.fillStyle='rgba(11,15,16,'+(.055+rand()*.18)+')';
+      ctx.fillRect(x,y,1+rand()*4,46+rand()*148);
+    }
+    ctx.restore();
+  }
+
   // Dashed high-vis landing centerline.
   ctx.strokeStyle = '#f8fbff';
   ctx.setLineDash([56, 42]);
@@ -426,6 +486,25 @@ function createCarrierDeckTexture() {
     ctx.moveTo(w * 0.25, wy);
     ctx.lineTo(w * 0.75, wy);
     ctx.stroke();
+    ctx.fillStyle='#ffcf4b';ctx.font='bold 42px Consolas, monospace';ctx.textAlign='center';
+    for(const x of [218,w-218])ctx.fillText(String(WIRE_LOCAL_Z.indexOf(lz)+1),x,wy+13);
+  }
+
+  for(const side of [0,1]){
+    const xx=side?w-237:54;
+    for(let p=0;p<16;p++){
+      const yy=62+p*119;
+      ctx.strokeStyle='#a1b8bc';ctx.lineWidth=1.5;
+      ctx.strokeRect(xx,yy,185,112);
+      for(let i=0;i<5;i++){
+        ctx.fillStyle='#e7af38';ctx.fillRect(xx+8+i*34,yy+4,21,4);
+        ctx.fillStyle='#0e202d';ctx.fillRect(xx+8+i*34,yy+9,14,4);
+      }
+      if(p%4===3){
+        ctx.fillStyle='#cad2c9';ctx.font='bold 28px Consolas,monospace';
+        ctx.fillText('CV-14',xx+88,yy+65);
+      }
+    }
   }
 
   // Twin bow catapult tracks.
@@ -452,7 +531,7 @@ function createCarrierDeckTexture() {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -517,13 +596,38 @@ export class WorldTerrain {
     this.deckPitchRad = 0;
     this.seaState = 0;
 
+    this.biome={value:0};
+    this.bergs=new THREE.Group();
+    this.scene.add(this.bergs);
     this.buildTerrainMesh();
     this.buildWaterPlane();
     this.buildIcebergs();
+    this.rotateAntennas=buildRadarChain(scene);
     this.buildCarrier();
     this.buildAirbase();
     this.buildApproachGates();
     this.buildRedCeilingNet();
+  }
+
+  selectTheatre(sector='ARCTIC'){
+    if(this.sector===sector)return;
+    this.sector=activeSector=sector;
+    this.biome.value=['ARCTIC','DESERT','PACIFIC','NEON','GLACIER','CRIMSON'].indexOf(sector);
+    this.bergs.visible=['ARCTIC','GLACIER','CRIMSON'].includes(sector);
+    if(sector==='NEON'&&!this.city){this.city=meridianCity(getFjordCenterX);this.scene.add(this.city)}
+    if(this.city)this.city.visible=sector==='NEON';
+    if(sector==='PACIFIC'&&!this.plumes){this.plumes=volcanicPlumes();this.scene.add(this.plumes)}
+    if(this.plumes)this.plumes.visible=sector==='PACIFIC';
+    const next=sectorGrid(sector);
+    if(next===HEIGHT_GRID)return;
+    HEIGHT_GRID=next;
+    const geo=this.terrainMesh.geometry,positions=geo.attributes.position;
+    for(let i=0;i<positions.count;i++)positions.setY(i,next[i]);
+    positions.needsUpdate=true;
+    geo.computeVertexNormals();geo.computeBoundingSphere();
+    this.lightKey=null;
+    this.shoreTex.dispose();
+    this.waterUniforms.uShoreTex.value=this.shoreTex=createShoreMaskTexture();
   }
 
   buildTerrainMesh() {
@@ -532,95 +636,77 @@ export class WorldTerrain {
     geo.translate(0, 0, TERRAIN_CENTER_Z);
 
     const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const nTmp = new THREE.Vector3();
-
-    const colBasalt = new THREE.Color('#344657');
-    const colSlate = new THREE.Color('#64798b');
-    const colSnow = new THREE.Color('#e3eef5');
-    const colGlacier = new THREE.Color('#8ec0d6');
-    const colOut = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const ix = Math.round((x - WORLD_BOUNDS.minX) / CELL_X);
-      const iz = Math.round((z - WORLD_BOUNDS.minZ) / CELL_Z);
-      const h = sampleGrid(Math.max(0, Math.min(SEG_X, ix)), Math.max(0, Math.min(SEG_Z, iz)));
-      pos.setY(i, h);
-
-      getSurfaceNormal(x, z, nTmp);
-      const flatness = nTmp.y;
-
-      if (h < 18) {
-        colOut.copy(colGlacier).lerp(colBasalt, 0.32);
-      } else if (flatness < 0.72) {
-        const t = THREE.MathUtils.clamp((h - 20) / 360, 0, 1);
-        colOut.copy(colBasalt).lerp(colSlate, t * 0.72);
-        if (flatness > 0.50 && h > 130) {
-          colOut.lerp(colSnow, (flatness - 0.50) * 2.2);
-        }
-      } else {
-        const snowMix = THREE.MathUtils.clamp((h - 32) / 140, 0.42, 1.0);
-        colOut.copy(colSlate).lerp(colSnow, snowMix);
-      }
-
-      colors[i * 3] = colOut.r;
-      colors[i * 3 + 1] = colOut.g;
-      colors[i * 3 + 2] = colOut.b;
-    }
-
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    for (let i=0; i<pos.count; i++) pos.setY(i,HEIGHT_GRID[i]);
     geo.computeVertexNormals();
 
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: createBasaltGrainTexture(),
-      roughness: 0.86,
-      metalness: 0.05,
-      flatShading: false,
-    });
-    // World-space stratified basalt cliffs + snow-dusted ledges (keeps HEIGHT_GRID untouched!).
-    mat.onBeforeCompile = (shader) => {
+    const stone = createRockTexture();
+    this.rockSun = { value: new THREE.Vector3() };
+    this.rockLight = { value: new THREE.Color() };
+    const horizon = new THREE.BufferAttribute(new Float32Array(pos.count).fill(1),1);
+    geo.setAttribute('sunAccess',horizon);
+    const mat = new THREE.MeshStandardMaterial({roughness:.91, metalness:0});
+    mat.onBeforeCompile = shader => {
+      shader.uniforms.uStone = { value: stone };
+      shader.uniforms.uBiome = this.biome;
+      shader.uniforms.uRockSun = this.rockSun;
+      shader.uniforms.uRockLight = this.rockLight;
+      const varyings = 'varying vec3 rockPos; varying vec3 rockNormal; varying float warmth;';
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vTerrainWp;\nvarying vec3 vTerrainWn;')
-        .replace(
-          '#include <worldpos_vertex>',
-          '#include <worldpos_vertex>\nvTerrainWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvTerrainWn = normalize(mat3(modelMatrix) * objectNormal);',
-        );
+        .replace('#include <common>', '#include <common>\nattribute float sunAccess; '+varyings)
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nrockPos=position; rockNormal=normal; warmth=sunAccess;');
       shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          varying vec3 vTerrainWp;
-          varying vec3 vTerrainWn;
-          float tHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
-          float tNoise(vec2 p) {
-            vec2 i = floor(p); vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x), mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x), u.y);
-          }`,
-        )
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          vec3 tN = normalize(vTerrainWn);
-          float nXZ = tNoise(vTerrainWp.xz * 0.0045) * 0.65 + tNoise(vTerrainWp.xz * 0.017) * 0.35;
-          vec2 face = vec2(vTerrainWp.z + vTerrainWp.x * 0.71, vTerrainWp.y + vTerrainWp.x * 0.24);
-          float fissure = tNoise(face * vec2(0.12,0.018) + nXZ * 4.0);
-          float grain = tNoise(face * 0.16);
-          float strata = sin(vTerrainWp.y * 0.16 + nXZ * 7.8 + fissure * 2.6);
-          vec3 basaltCol = vec3(0.042, 0.068, 0.098);
-          vec3 slateCol = vec3(0.140, 0.195, 0.258);
-          vec3 snowCol = vec3(0.76, 0.85, 0.92);
-          float snowMask = smoothstep(105.0, 340.0, vTerrainWp.y + (nXZ - 0.5) * 140.0) * smoothstep(0.32, 0.78, tN.y);
-          float ledgeSnow = smoothstep(0.56, 0.82, tN.y) * smoothstep(26.0, 95.0, vTerrainWp.y) * 0.55;
-          vec3 rockAlbedo = mix(basaltCol, slateCol, clamp(0.45 + 0.28 * strata + (nXZ - 0.5) * 0.35, 0.0, 1.0));
-          rockAlbedo *= 0.44 + fissure * 0.85 + grain * 0.32;
-          ledgeSnow = max(ledgeSnow, smoothstep(0.68,0.85,fissure * 0.54 + grain * 0.14 + tN.y * 0.44) * smoothstep(12.0,135.0,vTerrainWp.y));
-          vec3 shelfTint = mix(vec3(0.16, 0.39, 0.46), rockAlbedo, smoothstep(-2.0, 12.0 + grain * 6.0, vTerrainWp.y));
-          diffuseColor.rgb = mix(shelfTint, snowCol, clamp(max(snowMask, ledgeSnow), 0.0, 1.0));`,
-        );
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uStone; uniform float uBiome; uniform vec3 uRockSun; uniform vec3 uRockLight; '+varyings)
+        .replace('#include <color_fragment>', `
+          vec3 slope=normalize(rockNormal);
+          vec3 cliff = normalize(cross(dFdx(rockPos),dFdy(rockPos)));
+          vec2 face = vec2(rockPos.z + rockPos.x*.29,rockPos.y + rockPos.x*.11);
+          vec3 macro = texture2D(uStone,face*vec2(.00135,.00071)).rgb;
+          vec2 warp = (macro.rg-.5)*.058;
+          vec3 cuts = texture2D(uStone,face*vec2(.0081,.0036) + warp).rgb;
+          vec3 sediment = texture2D(uStone,rockPos.xz*vec2(.005,.007) + warp*.72).rgb;
+          vec3 split = texture2D(uStone,vec2(rockPos.x+.22*rockPos.z,rockPos.y)*vec2(.037,.020)+warp).rgb;
+          float incline = mix(slope.y,cliff.y,.24) + .52*(cuts.g-.5)+.32*(sediment.r-.63)+.22*(split.r-.62);
+          float dust = smoothstep(20.,180.,rockPos.y+(macro.g-.5)*145.);
+          float cap = smoothstep(135.,405.,rockPos.y+(macro.r-.6)*202.);
+          float cover = smoothstep(.86,.965,incline + cap*.36 + dust*.12) * dust;
+          float streaks = smoothstep(.56,.77,cuts.g+.17*sediment.g+.14*macro.g);
+          float fracture = mix(.32,1.5,cuts.r*sediment.r+.35*macro.g);
+          vec3 basalt = mix(vec3(.023,.033,.059),vec3(.158,.168,.18),streaks);
+          basalt *= fracture * (.16 + .63*macro.r + .71*split.r + .21*sediment.b);
+          vec3 snow = mix(vec3(.39,.55,.7),vec3(.94,.975,1.),.24 + .66*sediment.r);
+          vec3 ledge = mix(basalt,snow,cover);
+          float lava=0.;
+          if(uBiome==1.){
+            float seam=sin(rockPos.y*.15+4.*macro.g+rockPos.x*.005);
+            vec3 ore=mix(vec3(.27,.045,.018),vec3(.84,.29,.065),.5+.35*seam+.14*cuts.b);
+            ledge=mix(ore*fracture,vec3(.97,.58,.246)*(.58+.49*sediment.r),smoothstep(.57,.96,incline));
+          }else if(uBiome==2.){
+            float forest=smoothstep(.34,.92,incline)*(1.-smoothstep(156.,405.,rockPos.y));
+            ledge=mix(basalt*.73,vec3(.042,.19,.094)*fracture,forest);
+            ledge=mix(vec3(.92,.69,.34),ledge,smoothstep(12.,31.,rockPos.y));
+            float flow=sin(rockPos.x*.044+rockPos.z*.035+macro.g*8.+cuts.g*.63);
+            lava=smoothstep(.974,.997,flow)*smoothstep(267.,526.,rockPos.y)*smoothstep(.26,.69,sediment.g);
+          }else if(uBiome==3.){
+            ledge=mix(vec3(.026,.037,.076),vec3(.115,.092,.155),sediment.g);
+          }else if(uBiome==4.){
+            ledge=mix(vec3(.054,.236,.34)*fracture,vec3(.9,.98,1.),smoothstep(.25,.89,incline));
+          }else if(uBiome==5.){
+            ledge=mix(basalt*vec3(1.4,.72,1.),snow,cover*.88);
+          }
+          diffuseColor.rgb = mix(vec3(.09,.19,.22),ledge,smoothstep(-2.,7.+cuts.g*7.,rockPos.y));
+          diffuseColor.rgb *= mix(vec3(.36,.51,.72),vec3(1.),warmth);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          vec3 localDetail = vec3(cuts.r-.65, sediment.g-.5, macro.g-.5);
+          normal = normalize(normal + mat3(viewMatrix) * ((cliff-slope)*.34+localDetail*(.82-.51*cover) + (split-.5)*.21));`)
+        .replace('#include <opaque_fragment>', `
+          outgoingLight += lava*vec3(5.,.42,.019);
+          float haze = 1.0-exp(-length(vViewPosition)*.00032);
+          outgoingLight += vec3(.044,.075,.123) * haze * (1.0-warmth*.65);
+          outgoingLight += vec3(.011,.017,.029) * (1.-warmth) * (.45+cover);
+          vec3 sight=normalize(rockPos-cameraPosition);
+          float grazing=pow(max(dot(sight,uRockSun),0.),20.);
+          outgoingLight += diffuseColor.rgb*uRockLight*warmth*(.18+grazing)*smoothstep(80.,360.,rockPos.y);
+          #include <opaque_fragment>`);
     };
 
     this.terrainMesh = new THREE.Mesh(geo, mat);
@@ -628,10 +714,33 @@ export class WorldTerrain {
     this.scene.add(this.terrainMesh);
   }
 
+  // The mountain horizon is static for a weather preset. Bake visibility into the
+  // same grid as the terrain so low sunlight only catches exposed ridgelines.
+  shadeRidges(dir) {
+    const key = dir.join(',');
+    if (this.lightKey === key) return;
+    this.lightKey = key;
+    const length = Math.max(.01,Math.hypot(dir[0],dir[2]));
+    const sx = dir[0]/length, sz = dir[2]/length, sy = dir[1]/length;
+    const {position,sunAccess} = this.terrainMesh.geometry.attributes;
+    for (let i=0; i<position.count; i++) {
+      const x=position.getX(i), y=position.getY(i), z=position.getZ(i);
+      if (y<0) continue;
+      let openness=1;
+      for (let d=46; d<3000 && openness>0; d*=1.38) {
+        const altitude = getTerrainHeight(x+sx*d,z+sz*d);
+        openness=Math.min(openness,smoothstep01(-.105,.10,sy+(y+6-altitude)/d));
+      }
+      sunAccess.setX(i,openness);
+    }
+    sunAccess.needsUpdate=true;
+  }
+
   buildWaterPlane() {
     this.shoreTex = createShoreMaskTexture();
     this.waterUniforms = {
       uTime: { value: 0 },
+      uStern: { value: new THREE.Vector2(CARRIER_POS.x,CARRIER_POS.z+153) },
       uDeepColor: { value: new THREE.Color('#092433') },
       uShallowColor: { value: new THREE.Color('#1f5566') },
       uSunColor: { value: new THREE.Color('#ffe0b3') },
@@ -639,6 +748,7 @@ export class WorldTerrain {
       uFogColor: { value: new THREE.Color('#56708a') },
       uFogDensity: { value: 0.000155 },
       uShoreTex: { value: this.shoreTex },
+      uBiome: this.biome,
       uWorldMin: { value: new THREE.Vector2(WORLD_BOUNDS.minX, WORLD_BOUNDS.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRAIN_WIDTH, TERRAIN_LENGTH) },
     };
@@ -659,6 +769,7 @@ export class WorldTerrain {
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform vec2 uStern;
         uniform vec3 uDeepColor;
         uniform vec3 uShallowColor;
         uniform vec3 uSunColor;
@@ -666,6 +777,7 @@ export class WorldTerrain {
         uniform vec3 uFogColor;
         uniform float uFogDensity;
         uniform sampler2D uShoreTex;
+        uniform float uBiome;
         uniform vec2 uWorldMin;
         uniform vec2 uWorldSize;
         varying vec3 vWorldPos;
@@ -688,31 +800,80 @@ export class WorldTerrain {
           float n1z = wNoise(uv1 + vec2(0.0, 0.35)) - wNoise(uv1 - vec2(0.0, 0.35));
           float n2x = wNoise(uv2 + vec2(0.45, 0.0)) - wNoise(uv2 - vec2(0.45, 0.0));
           float n2z = wNoise(uv2 + vec2(0.0, 0.45)) - wNoise(uv2 - vec2(0.0, 0.45));
-          vec3 N = normalize(vec3(n1x * 0.24 + n2x * 0.30, 1.0, n1z * 0.24 + n2z * 0.30));
+          float ripple = wNoise(p * vec2(0.16,0.81) + vec2(n1z,uTime*0.68));
+          float detail = wNoise(p * vec2(.89,.46) - vec2(uTime*.45,n2x));
+          vec3 N = normalize(vec3(n1x*.073+n2x*.089+.042*(detail-.5), 1., n1z*.089+n2z*.082+.067*(ripple-.5)));
 
           float ndv = max(dot(N, V), 0.0);
           float F = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
-          vec3 reflSky = mix(uFogColor * 0.85, uShallowColor * 1.65, clamp(N.y, 0.0, 1.0));
-          vec3 col = mix(uDeepColor, uShallowColor, clamp(0.25 + n2x * 0.6 + F * 0.45, 0.0, 1.0));
-          col = mix(col, reflSky, F * 0.68);
+          vec3 R=reflect(-V,N);
+          vec2 sUv = (p - uWorldMin) / uWorldSize;
+          float bank=0.;
+          // Project the actual coastline into the wave normals. The lookup stays
+          // independent of screen size, rear camera and any post-processing.
+          if(V.y<.84 && all(greaterThan(sUv,vec2(0.))) && all(lessThan(sUv,vec2(1.)))) {
+            float range=52.;
+            for(int i=0;i<8;i++) {
+              vec2 q=sUv+R.xz*range/uWorldSize;
+              float height=texture2D(uShoreTex,q).b*1000.;
+              bank=max(bank, smoothstep(1.,64.+.14*range,height-max(.02,R.y)*range)*(1.-smoothstep(600.,2400.,range)));
+              range*=1.71;
+            }
+          }
+          vec3 reflSky = mix(uFogColor*.61, uShallowColor*1.15, smoothstep(.05,.73,R.y));
+          reflSky += uSunColor*pow(max(0.,dot(R,uSunDir)),34.)*.31;
+          vec3 darkRock=mix(uDeepColor*.57,uShallowColor,.33+.35*n1z);
+          vec3 col=mix(uDeepColor,uShallowColor,.28+.28*n2x+.25*n2z);
+          col=mix(col,mix(reflSky,darkRock,bank),.075+F*.69);
 
           vec3 H = normalize(normalize(uSunDir) + V);
           float nh = max(dot(N, H), 0.0);
-          float glint = 0.28 * pow(nh, 64.0) + 1.45 * pow(nh, 320.0);
-          float ripple = wNoise(p * vec2(0.16,0.81) + vec2(n1z,uTime*0.68));
-          col += uSunColor * glint * (0.28 + ripple * 1.5);
-          col += vec3(0.13,0.26,0.32) * smoothstep(0.76,0.98,ripple) * (0.24 + n1z * 0.2);
+          float glint=.18*pow(nh,220.)+3.4*pow(nh,1600.);
+          col += uSunColor*glint*(.26+ripple*1.8)*(1.-bank*.92);
+          float crest=smoothstep(.735,.95,ripple*.63+detail*.32+n1z*.22);
+          col += vec3(.14,.25,.29)*crest;
 
           // Shoreline surf & thin glacial shelf ice from precomputed HEIGHT_GRID mask.
-          vec2 sUv = (p - uWorldMin) / uWorldSize;
           if (sUv.x >= 0.0 && sUv.x <= 1.0 && sUv.y >= 0.0 && sUv.y <= 1.0) {
             vec4 sm = texture2D(uShoreTex, sUv);
-            float surf = smoothstep(0.55, 0.92, sm.r + (n1x - 0.1) * 0.18) * sm.g;
-            float iceBand = smoothstep(0.22, 0.58, sm.r) * (0.45 + 0.55 * wNoise(p * 0.032));
-            col = mix(col, vec3(0.54, 0.72, 0.82), iceBand * 0.26);
-            col = mix(col, vec3(0.84, 0.92, 0.97), surf * 0.52);
+            float surf = smoothstep(.47,.88,sm.r + .32*(n1x+ripple-.45) + .09*sin(sm.r*31.-uTime*2.5))*sm.g;
+            float iceBand=sm.g*(.38+.35*n1z+.22*ripple);
+            col=mix(col,vec3(.065,.42,.44),max(iceBand*.49,sm.r*.54));
+            col=mix(col,vec3(.84,.92,.97),surf*(.44+detail*.53));
           }
 
+          // Twin propeller streams diverge from the transom. Break the outer
+          // crest and the central foam up at different scales as they drift aft.
+          vec2 stern=p-uStern;
+          if(stern.y>-22. && stern.y<490. && abs(stern.x)<132.){
+            float aft=max(0.,stern.y);
+            float lateral=abs(stern.x);
+            float distanceFromHull=max(0.,lateral-22.);
+            float shade=(1.-smoothstep(1.,17.,distanceFromHull))*(1.-smoothstep(1.,34.,aft))*smoothstep(-22.,-5.,stern.y);
+            col*=1.-.56*shade;
+            vec2 stream=vec2(stern.x,stern.y-uTime*7.);
+            float wash=wNoise(stream*vec2(.26,.17)+vec2(n1x,n2z));
+            float spindrift=wNoise(stream*vec2(2.2,1.65)+vec2(ripple,detail));
+            float froth=.49*wash+.32*spindrift+.19*ripple;
+            float edge=abs(lateral-21.-.208*aft-4.*n1z-1.2*detail);
+            float bow=1.-smoothstep(.14,4.6+aft*.028,edge);
+            float screw=1.-smoothstep(.3,11.+aft*.052,abs(lateral-12.-.081*aft+5.*n1x));
+            float fan=1.-smoothstep(13.+.16*aft,25.+.22*aft,lateral);
+            float churn=max(bow,screw*.85)+fan*.32;
+            float decay=(1.-smoothstep(15.,480.,aft))*smoothstep(-22.,.1,stern.y);
+            float foam=decay*smoothstep(.47,.84,froth+.19*churn)*min(1.,churn);
+            col=mix(col,vec3(.075,.45,.52),.29*decay*fan);
+            col=mix(col,vec3(.87,.98,1.),foam*(.36+.32*spindrift));
+          }
+
+          if(uBiome==3.){
+            // Scattered window reflections run down the observed bank, broken by the chop.
+            float along=p.y+R.y*87.+ripple*14.+n1x*20.;
+            float stripe=wNoise(vec2((p.x+R.x*200.+n1z*29.)*.099,along*.016));
+            float lamp=wNoise(vec2(floor(along/62.),floor((p.x+R.x*340.)/36.)));
+            vec3 tint=mix(vec3(.025,.57,1.),vec3(1.,.035,.38),smoothstep(.24,.79,lamp));
+            col+=tint*pow(stripe,4.)*(.05+bank*.97)*(.2+1.4*ripple);
+          }
           float dist = length(cameraPosition - vWorldPos);
           float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
           col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.95));
@@ -796,7 +957,7 @@ export class WorldTerrain {
       const im = new THREE.InstancedMesh(makeBergGeo(b), iceMat, buckets[b].length);
       buckets[b].forEach((m, idx) => im.setMatrixAt(idx, m));
       im.instanceMatrix.needsUpdate = true;
-      this.scene.add(im);
+      this.bergs.add(im);
     }
   }
 
@@ -815,8 +976,8 @@ export class WorldTerrain {
 
     const deckMat = new THREE.MeshStandardMaterial({
       map: createCarrierDeckTexture(),
-      roughness: 0.72,
-      metalness: 0.2,
+      roughness: 0.88,
+      metalness: 0.06,
     });
     const deckSurface = new THREE.Mesh(new THREE.PlaneGeometry(64, 320), deckMat);
     deckSurface.rotation.x = -Math.PI / 2;
@@ -925,16 +1086,7 @@ export class WorldTerrain {
     this.meatballLamp.position.set(-31.3, CARRIER_DECK_Y + 3.2, WIRE_LOCAL_Z[2] - 1.85);
     carrier.add(datumL, datumR, olsBack, this.meatballLamp);
 
-    const wakeMat = new THREE.MeshBasicMaterial({
-      color: '#a8d6e8',
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    });
-    const wake = new THREE.Mesh(new THREE.PlaneGeometry(46, 360), wakeMat);
-    wake.rotation.x = -Math.PI / 2;
-    wake.position.set(0, 0.8, 330);
-    carrier.add(wake);
+    this.updateApproachLights=fitBorealis(carrier,this.scene,CARRIER_DECK_Y,this.papiLamps);
 
     this.carrierGroup = carrier;
     this.scene.add(carrier);
@@ -1055,6 +1207,9 @@ export class WorldTerrain {
     this.ceilingUniforms = {
       uTime: { value: 0 },
       uOpacity: { value: 0.35 },
+      uOrigin: { value: new THREE.Vector2() },
+      uPhase: { value: 0 },
+      uMasked: { value: 0 },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -1073,6 +1228,8 @@ export class WorldTerrain {
       fragmentShader: `
         uniform float uTime;
         uniform float uOpacity;
+        uniform vec2 uOrigin;
+        uniform float uPhase, uMasked;
         varying vec3 vWp;
         void main() {
           vec2 g = vWp.xz / 140.0;
@@ -1082,8 +1239,16 @@ export class WorldTerrain {
           float scan = 0.78 + 0.22 * sin(vWp.z * 0.008 - uTime * 2.2);
           float dist = length(cameraPosition.xz - vWp.xz);
           float fade = 1.0 - smoothstep(450.0, 2600.0, dist);
-          float alpha = (0.03 + line * 0.44) * scan * fade * uOpacity;
-          gl_FragColor = vec4(1.0, 0.16, 0.22, alpha);
+          vec2 offset=vWp.xz-uOrigin;
+          float azimuth=atan(offset.x,offset.y);
+          float sweep=smoothstep(.939,1.,cos(azimuth-uPhase));
+          float relay=length(offset)/530.-uTime*.94;
+          float edge=1.-smoothstep(.009,.034,abs(fract(relay+.5)-.5));
+          float pulse=edge*(1.-smoothstep(520.,1400.,length(offset)));
+          float nodes = (1.-smoothstep(.008,.03,length(fract(g+.5)-.5)));
+          float alpha = (.006 + .035*sweep + line*(.25+.34*sweep) + .63*nodes + .114*pulse) * scan * fade * uOpacity;
+          vec3 tint=mix(vec3(1.,.095,.155),vec3(.2,.84,1.),uMasked);
+          gl_FragColor = vec4(tint,alpha);
         }
       `,
     });
@@ -1096,13 +1261,16 @@ export class WorldTerrain {
   }
 
   applyWaterTheme(preset) {
+    this.shadeRidges(preset.sunDir);
+    this.rockSun.value.fromArray(preset.sunDir).normalize();
+    this.rockLight.value.set(preset.sunColor).multiplyScalar(.22*preset.sunIntensity);
     this.waterUniforms.uDeepColor.value.set(preset.waterDeep);
     this.waterUniforms.uShallowColor.value.set(preset.waterShallow);
     this.waterUniforms.uSunColor.value.set(preset.sunColor);
     this.waterUniforms.uSunDir.value.set(preset.sunDir[0], preset.sunDir[1], preset.sunDir[2]).normalize();
     this.waterUniforms.uFogColor.value.set(preset.fogColor);
     this.waterUniforms.uFogDensity.value = preset.fogDensity;
-    this.seaState = (preset.snowIntensity ?? 0) > 0 ? 1.0 : preset.id === 'HIGH_OVERCAST' ? 0.45 : 0;
+    this.seaState = preset.swell ?? ((preset.snowIntensity ?? 0) > 0 ? 1.0 : preset.id === 'HIGH_OVERCAST' ? 0.45 : 0);
   }
 
   getLiveDeckY(z = CARRIER_POS.z) {
@@ -1138,10 +1306,11 @@ export class WorldTerrain {
     return glideDeg - nominal;
   }
 
-  update(dt, playerPos, ceilingFt, forceCeilingVisible = false, showGlideGates = true) {
+  update(dt, playerPos, ceilingFt, mission = null, showGlideGates = true) {
     this.time += dt;
     this.waterUniforms.uTime.value = this.time;
     this.ceilingUniforms.uTime.value = this.time;
+    this.rotateAntennas(this.time);
 
     if (this.radarSpinMesh) {
       this.radarSpinMesh.rotation.y += dt * 1.4;
@@ -1163,14 +1332,19 @@ export class WorldTerrain {
       const ceilingY = ceilingFt * FT_TO_M;
       this.ceilingMesh.position.y = ceilingY;
       const ratio = playerPos.y / ceilingY;
-      const baseOp = forceCeilingVisible ? 0.85 : THREE.MathUtils.clamp((ratio - 0.35) * 1.15, 0.14, 0.85);
-      this.ceilingUniforms.uOpacity.value = baseOp;
+      const site=mission?.activeRelay || RELAYS[0];
+      const masked=Boolean(mission?.radarMasked);
+      this.ceilingUniforms.uOrigin.value.set(site.x,site.z);
+      this.ceilingUniforms.uPhase.value=sweepAzimuth(this.time,RELAYS.indexOf(site));
+      this.ceilingUniforms.uMasked.value=masked?1:0;
+      this.ceilingUniforms.uOpacity.value=masked?.33:THREE.MathUtils.clamp(.34+.68*ratio,.35,.93);
     } else {
       this.ceilingMesh.visible = false;
     }
 
     const carrierRef = getApproachReference('carrier');
     const carrierGsErr = this.updatePAPIForRef(this.papiLamps, playerPos, carrierRef);
+    this.updateApproachLights();
     if (this.meatballLamp && this.meatballMat) {
       if (carrierGsErr === null) {
         this.meatballMat.color.set('#302010');
