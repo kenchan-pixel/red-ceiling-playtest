@@ -812,281 +812,6 @@ body.touch-ui .touch-legend {
   .menu-panel .sortie-card {padding:6px 8px}
   .menu-panel .sortie-card-top {font-size:9px}
 }
-/* Mobile Touch Controls: Left Stick + Right Edge Throttle/AB/BRK + Right Tactical Cluster */
-.touch-controls {
-  position: fixed;
-  inset: 0;
-  z-index: 22;
-  pointer-events: none;
-}
-
-.touch-stick-zone {
-  position: fixed;
-  left: 12px;
-  bottom: 18px;
-  width: 170px;
-  height: 170px;
-  pointer-events: auto;
-  touch-action: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.touch-stick-base {
-  position: relative;
-  width: 126px;
-  height: 126px;
-  border-radius: 50%;
-  border: 2px solid rgba(94, 255, 200, 0.42);
-  background: radial-gradient(circle at center, rgba(94, 255, 200, 0.08) 0%, rgba(8, 22, 34, 0.42) 70%);
-  transition: border-color 0.12s, box-shadow 0.12s;
-}
-
-.touch-stick-base::before,
-.touch-stick-base::after {
-  content: "";
-  position: absolute;
-  background: rgba(94, 255, 200, 0.22);
-  pointer-events: none;
-}
-
-.touch-stick-base::before {
-  left: 50%;
-  top: 14%;
-  bottom: 14%;
-  width: 1px;
-  transform: translateX(-50%);
-}
-
-.touch-stick-base::after {
-  top: 50%;
-  left: 14%;
-  right: 14%;
-  height: 1px;
-  transform: translateY(-50%);
-}
-
-.touch-stick-base.dragging {
-  border-color: var(--accent-cyan);
-  box-shadow: 0 0 18px rgba(94, 255, 200, 0.32);
-}
-
-.touch-stick-knob {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 48px;
-  height: 48px;
-  margin-left: -24px;
-  margin-top: -24px;
-  border-radius: 50%;
-  border: 2px solid var(--accent-cyan);
-  background: rgba(94, 255, 200, 0.25);
-}
-
-.touch-hint {
-  position: absolute;
-  bottom: 2px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  color: rgba(234, 246, 255, 0.72);
-  letter-spacing: 0.12em;
-}
-
-.touch-throttle-rail {
-  position: fixed;
-  right: 10px;
-  top: 66px;
-  bottom: 20px;
-  width: 58px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.throttle-slider-wrap {
-  position: relative;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  background: rgba(8, 18, 28, 0.62);
-  border: 1px solid rgba(94, 255, 200, 0.34);
-  border-radius: 8px;
-  padding: 10px 6px 6px;
-  touch-action: none;
-  cursor: ns-resize;
-}
-
-.sr-only-slider {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-  width: 1px;
-  height: 1px;
-}
-
-.throttle-track {
-  position: relative;
-  flex: 1;
-  width: 16px;
-  min-height: 76px;
-  border-radius: 999px;
-  background: rgba(4, 12, 20, 0.85);
-  border: 1px solid rgba(94, 255, 200, 0.35);
-  overflow: visible;
-  pointer-events: none;
-}
-
-.throttle-ab-mark {
-  position: absolute;
-  left: -5px;
-  right: -5px;
-  bottom: 85%;
-  height: 2px;
-  background: var(--accent-amber);
-  opacity: 0.85;
-  pointer-events: none;
-}
-
-.throttle-fill {
-  position: absolute;
-  left: 1px;
-  right: 1px;
-  bottom: 1px;
-  height: 55%;
-  max-height: calc(100% - 2px);
-  border-radius: 999px;
-  background: linear-gradient(180deg, #5effc8 0%, #1ea687 100%);
-  pointer-events: none;
-}
-
-.throttle-fill.ab {
-  background: linear-gradient(180deg, #ffd166 0%, #ff7b29 100%);
-}
-
-.throttle-thumb {
-  position: absolute;
-  left: 50%;
-  bottom: 55%;
-  width: 32px;
-  height: 16px;
-  transform: translate(-50%, 50%);
-  border-radius: 6px;
-  background: #0d2633;
-  border: 2px solid var(--accent-cyan);
-  box-shadow: 0 0 10px rgba(94, 255, 200, 0.55);
-  pointer-events: none;
-}
-
-.throttle-thumb.ab {
-  background: #362007;
-  border-color: var(--accent-amber);
-  box-shadow: 0 0 12px rgba(255, 184, 77, 0.72);
-}
-
-.throttle-readout {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  color: var(--accent-cyan);
-  pointer-events: none;
-}
-
-.touch-tactical-cluster {
-  position: fixed;
-  right: 78px;
-  bottom: 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.touch-row {
-  display: flex;
-  gap: 6px;
-}
-
-.tbtn {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  color: var(--text-main);
-  background: rgba(10, 22, 34, 0.68);
-  border: 1px solid rgba(142, 170, 194, 0.45);
-  border-radius: 8px;
-  padding: 8px 10px;
-  min-width: 48px;
-  cursor: pointer;
-}
-
-.tbtn-sm {
-  padding: 7px 8px;
-  font-size: 9px;
-}
-
-.tbtn-lg {
-  padding: 12px 14px;
-  font-size: 11px;
-}
-
-.tbtn-xl {
-  padding: 14px 18px;
-  font-size: 12px;
-}
-
-.tbtn-rail {
-  width: 100%;
-  padding: 8px 4px;
-  font-size: 10px;
-}
-
-.tbtn-red {
-  border-color: rgba(255, 71, 87, 0.72);
-  background: rgba(100, 16, 26, 0.62);
-}
-
-.tbtn-cyan {
-  border-color: rgba(94, 255, 200, 0.72);
-  background: rgba(12, 62, 54, 0.62);
-}
-
-.tbtn-amber {
-  border-color: rgba(255, 184, 77, 0.72);
-  background: rgba(78, 48, 8, 0.62);
-}
-
-.tbtn.active {
-  box-shadow: 0 0 12px rgba(94, 255, 200, 0.65);
-  border-color: var(--accent-cyan);
-  background: rgba(24, 92, 76, 0.85);
-  color: #f4fffa;
-}
-
-.tbtn-amber.active {
-  box-shadow: 0 0 12px rgba(255, 184, 77, 0.72);
-  border-color: var(--accent-amber);
-  background: rgba(132, 82, 10, 0.88);
-  color: #fff6e0;
-}
-
-.tbtn-red.active {
-  box-shadow: 0 0 12px rgba(255, 71, 87, 0.75);
-  border-color: var(--accent-crimson);
-  background: rgba(154, 24, 38, 0.88);
-}
-
 @media (max-width: 780px) {
   .sortie-chip { display: none; }
   .top-bar {
@@ -1142,14 +867,6 @@ body.touch-ui .touch-legend {
   .top-bar { padding: env(safe-area-inset-top, 0px) max(6px, env(safe-area-inset-right, 0px)) 0 max(6px, env(safe-area-inset-left, 0px)); }
   .brand-tag { font-size: 10px; letter-spacing: 0.08em; }
   .chip-btn { padding: 3px 6px; font-size: 9px; }
-  .touch-stick-zone { width: 124px; height: 124px; left: max(6px, env(safe-area-inset-left, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
-  .touch-stick-base { width: 104px; height: 104px; }
-  .touch-stick-knob { width: 40px; height: 40px; margin-left: -20px; margin-top: -20px; }
-  .touch-throttle-rail { width: 48px; top: calc(50px + env(safe-area-inset-top, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); right: max(6px, env(safe-area-inset-right, 0px)); }
-  .touch-tactical-cluster { right: calc(60px + env(safe-area-inset-right, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); gap: 5px; }
-  .tbtn { min-width: 40px; padding: 6px 7px; font-size: 9px; }
-  .tbtn-lg { padding: 9px 11px; font-size: 10px; }
-  .tbtn-xl { padding: 10px 13px; font-size: 11px; }
 }
 
 @media (max-width: 560px) {
@@ -1183,30 +900,6 @@ body.touch-ui .touch-legend {
 }
 
 @media (max-width: 560px) and (min-height: 550px) {
-  .touch-throttle-rail {
-    top: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    right: max(8px, env(safe-area-inset-right, 0px));
-    width: 52px;
-    height: min(286px, 35dvh);
-    gap: 6px;
-  }
-  .touch-stick-zone {
-    left: max(6px, env(safe-area-inset-left, 0px));
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    width: 120px;
-    height: 120px;
-  }
-  .touch-stick-base { width: 102px; height: 102px; }
-  .touch-stick-knob { width: 40px; height: 40px; margin-left: -20px; margin-top: -20px; }
-  .touch-tactical-cluster {
-    right: calc(68px + env(safe-area-inset-right, 0px));
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    gap: 6px;
-  }
-  .tbtn { min-width: 44px; padding: 7px 6px; font-size: 9px; }
-  .tbtn-lg { min-width: 72px; min-height: 50px; padding: 12px 14px; font-size: 12px; border-radius: 10px; }
-  .tbtn-xl { min-width: 88px; min-height: 50px; padding: 12px 16px; font-size: 13px; border-radius: 10px; }
 }
 
 @media (max-width: 440px) {
@@ -1216,14 +909,6 @@ body.touch-ui .touch-legend {
 }
 
 @media (max-width: 380px) {
-  .touch-stick-zone { width: 104px; height: 104px; left: max(4px, env(safe-area-inset-left, 0px)); }
-  .touch-stick-base { width: 88px; height: 88px; }
-  .touch-stick-knob { width: 36px; height: 36px; margin-left: -18px; margin-top: -18px; }
-  .touch-throttle-rail { width: 46px; right: max(4px, env(safe-area-inset-right, 0px)); }
-  .touch-tactical-cluster { right: calc(56px + env(safe-area-inset-right, 0px)); gap: 4px; }
-  .tbtn { min-width: 38px; padding: 6px 5px; font-size: 8.5px; }
-  .tbtn-lg { min-width: 64px; min-height: 46px; padding: 10px 10px; font-size: 11px; border-radius: 10px; }
-  .tbtn-xl { min-width: 78px; min-height: 46px; padding: 10px 12px; font-size: 12px; border-radius: 10px; }
 }
 
 @media (max-height: 500px) {
@@ -1301,16 +986,8 @@ body.touch-ui .touch-legend {
     line-height: 1.25;
     padding: 4px 9px;
     width: auto;
-    max-width: min(460px, 72vw);
+    max-width: min(460px, 45vw);
   }
-  .touch-stick-zone { width: 112px; height: 112px; bottom: calc(6px + env(safe-area-inset-bottom, 0px)); left: max(8px, env(safe-area-inset-left, 0px)); }
-  .touch-stick-base { width: 94px; height: 94px; }
-  .touch-stick-knob { width: 36px; height: 36px; margin-left: -18px; margin-top: -18px; }
-  .touch-throttle-rail { top: calc(40px + env(safe-area-inset-top, 0px)); bottom: calc(8px + env(safe-area-inset-bottom, 0px)); width: 50px; right: max(8px, env(safe-area-inset-right, 0px)); height: auto; }
-  .touch-tactical-cluster { bottom: calc(6px + env(safe-area-inset-bottom, 0px)); right: calc(64px + env(safe-area-inset-right, 0px)); gap: 4px; }
-  .tbtn-sm { padding: 5px 6px; font-size: 8px; }
-  .tbtn-lg { min-width: 68px; min-height: 44px; padding: 10px 12px; font-size: 11px; border-radius: 10px; }
-  .tbtn-xl { min-width: 84px; min-height: 44px; padding: 10px 14px; font-size: 12px; border-radius: 10px; }
 }
 
 #orders{margin:auto;padding:0;width:min(690px,96vw);max-width:96vw;max-height:94dvh;background:linear-gradient(150deg,#16374a,#071522 55%);color:#f0faff;border:1px solid #50899c;border-top:3px solid #57fbd1;border-radius:12px;font:14px/1.4 system-ui}
@@ -1572,7 +1249,8 @@ body.touch-ui .touch-legend {
 #orders-in-flight small{display:block;font:700 11px/1.35 Consolas,monospace;color:#9fc6e2}
 #orders-in-flight #wing-open{min-width:165px}
 #wing-open span{float:right}
-#orders-in-flight #wing-actions{display:grid;grid-template-columns:1fr 1fr;gap:2px;position:absolute;top:calc(100% + 3px);width:268px}
+#orders-in-flight #wing-actions:not([hidden]){display:grid}
+#orders-in-flight #wing-actions{grid-template-columns:1fr 1fr;gap:2px;position:absolute;top:calc(100% + 3px);width:268px}
 #orders-in-flight #feed-cut{width:max-content;border-color:#ff633f;color:#ffbc74}
 #orders-in-flight #feed-cut:disabled{color:#d4ebef;border-color:#95bbd9}
 .flight-warning #radio-banner{top:auto;bottom:calc(22vh + 14px);max-width:min(66vw,620px)}
@@ -1747,3 +1425,104 @@ body.touch-ui .touch-legend {
 .touch-ui .stick-brief{display:grid;grid-template-columns:1fr 1fr 1fr;margin-bottom:3vh}
 .touch-ui .school-stick{display:inline}
 .touch-ui .stick-brief section>div{min-height:clamp(26px,6.5vh,38px)}
+
+.checklist-launch-btn.dimmed{opacity:.55;filter:saturate(.4)}
+
+/* Touch flight controls. Round = weapons, cut corner = aircraft systems.
+   The rim of a weapon button is its remaining ammunition. */
+.touch-controls{
+  --k:1;--teal:#5effc8;--amber:#ffb84d;--red:#ff5361;
+  --sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);
+  --cut:polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px);
+  --oct:polygon(29.3% 0,70.7% 0,100% 29.3%,100% 70.7%,70.7% 100%,29.3% 100%,0 70.7%,0 29.3%);
+  position:fixed;inset:0;z-index:22;pointer-events:none
+}
+.touch-tactical-cluster{position:fixed;right:calc(64px*var(--k) + var(--sr));bottom:calc(6px + var(--sb));width:calc(166px*var(--k));height:calc(156px*var(--k));pointer-events:none;touch-action:none}
+.tbtn{
+  --c:#a9c9da;--fill:rgba(7,22,35,.66);--s:44;
+  position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+  width:calc(var(--s)*1px*var(--k));height:calc(var(--s)*1px*var(--k));padding:0;border:0;background:none;color:#eef9ff;
+  font:700 calc(10px*var(--k))/1 var(--font-ui);letter-spacing:.02em;cursor:pointer;pointer-events:auto;touch-action:none;-webkit-tap-highlight-color:transparent
+}
+.touch-tactical-cluster .tbtn{position:absolute;right:calc(var(--x)*1px*var(--k));bottom:calc(var(--y)*1px*var(--k))}
+.tbtn::before,.tbtn::after{content:"";position:absolute;inset:0;z-index:-1;clip-path:var(--cut)}
+.tbtn::before{background:var(--c);opacity:.75}
+.tbtn::after{inset:1.5px;background:linear-gradient(145deg,rgba(150,215,235,.2),transparent 46%),var(--fill)}
+.tbtn{isolation:isolate}
+.tbtn svg{width:calc(21px*var(--k));height:calc(21px*var(--k));fill:none;stroke:var(--c);stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;pointer-events:none}
+.tbtn svg .solid{fill:var(--c);stroke:none}
+.tbtn span{pointer-events:none}
+.tbtn.active{--c:var(--teal);--fill:rgba(17,92,77,.88)}
+.tbtn:disabled{opacity:.38}
+.tbtn.tbtn-off{visibility:hidden;pointer-events:none}
+.tbtn:active svg,.tbtn:active span{transform:scale(.93)}
+
+.tbtn-round{--ammo:1;--n:1;--gap:0deg;border-radius:50%}
+.tbtn-round::before{
+  clip-path:none;border-radius:50%;opacity:1;
+  background:conic-gradient(var(--c) calc(var(--ammo)*1turn),rgba(130,160,178,.28) 0);
+  --ring:radial-gradient(closest-side,transparent calc(100% - 4px),#000 calc(100% - 3.5px));
+  -webkit-mask:var(--ring);mask:var(--ring)
+}
+.tbtn-pips::before{
+  --pips:repeating-conic-gradient(from calc(var(--gap)/2),#000 0 calc(1turn/var(--n) - var(--gap)),transparent 0 calc(1turn/var(--n)));
+  -webkit-mask:var(--ring),var(--pips);-webkit-mask-composite:source-in;mask:var(--ring),var(--pips);mask-composite:intersect
+}
+.tbtn-round::after{clip-path:none;border-radius:50%;inset:6px;background:linear-gradient(145deg,rgba(255,255,255,.2),transparent 48%),var(--fill)}
+#tbtn-fire{--x:0;--y:0;--s:66;--c:var(--red);--fill:rgba(128,20,36,.74);font-size:calc(12px*var(--k))}
+#tbtn-fire svg{width:calc(27px*var(--k));height:calc(27px*var(--k));stroke:#fff1f0}
+#tbtn-fire.active{--fill:rgba(224,38,58,.94)}
+#tbtn-msl{--x:69;--y:0;--s:52;--c:var(--teal);--fill:rgba(9,58,55,.72)}
+#tbtn-msl.locked{--c:#ff5361;--fill:rgba(150,24,42,.9)}
+#tbtn-flare{--x:0;--y:69;--s:56;--c:var(--amber);--fill:rgba(74,46,10,.7)}
+#tbtn-flare.alert{--fill:rgba(214,112,14,.95);animation:flare-alert .5s steps(2,jump-none) infinite}
+@keyframes flare-alert{to{--fill:rgba(74,46,10,.7)}}
+#tbtn-gear{--x:122;--y:0}
+#tbtn-yaw-l{--x:122;--y:47}
+#tbtn-yaw-r{--x:73;--y:55}
+#tbtn-flap{--x:122;--y:94}
+#tbtn-lock{--x:73;--y:102}
+.tbtn-empty{opacity:.5}
+
+.touch-throttle-rail{position:fixed;right:calc(8px + var(--sr));top:calc(40px + env(safe-area-inset-top,0px));bottom:calc(8px + var(--sb));width:calc(50px*var(--k));display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:auto;touch-action:none}
+.tbtn-rail{width:100%;flex:none}
+#tbtn-ab{--c:var(--amber);--fill:rgba(74,46,10,.7)}
+#tbtn-ab.active{--fill:rgba(222,104,14,.95)}
+.throttle-slider-wrap{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;gap:9px;width:100%;padding:12px 0 7px;touch-action:none;cursor:ns-resize;isolation:isolate}
+.throttle-slider-wrap::before,.throttle-slider-wrap::after{content:"";position:absolute;inset:0;z-index:-1;clip-path:var(--cut)}
+.throttle-slider-wrap::before{background:#a9c9da;opacity:.55}
+.throttle-slider-wrap::after{inset:1.5px;background:rgba(7,22,35,.74)}
+.sr-only-slider{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+/* Engraved scale either side of the slot, burner range in amber. */
+.throttle-track{position:relative;flex:1;width:34px;min-height:76px;pointer-events:none;
+  background:linear-gradient(#ffb84d,#ffb84d) 0 0/3px 15% no-repeat,linear-gradient(#ffb84d,#ffb84d) 100% 0/3px 15% no-repeat,
+  repeating-linear-gradient(0deg,rgba(190,222,236,.6) 0 1px,transparent 1px 10%) 0 0/5px 100% no-repeat,
+  repeating-linear-gradient(0deg,rgba(190,222,236,.6) 0 1px,transparent 1px 10%) 100% 0/5px 100% no-repeat,
+  linear-gradient(#020a11,#020a11) 50% 0/8px 100% no-repeat}
+.throttle-ab-mark{position:absolute;left:0;right:0;bottom:85%;height:1.5px;background:var(--amber)}
+.throttle-fill{position:absolute;left:calc(50% - 2px);width:4px;bottom:0;height:55%;background:var(--teal)}
+.throttle-fill.ab{background:linear-gradient(#ffd166,#ff7b29)}
+.throttle-thumb{position:absolute;left:50%;bottom:55%;width:36px;height:20px;transform:translate(-50%,50%);
+  clip-path:polygon(7px 0,calc(100% - 7px) 0,100% 50%,calc(100% - 7px) 100%,7px 100%,0 50%);
+  background:linear-gradient(#e7fff7 0 2px,#64e5c2 2px 42%,#0c4f4a 42% 58%,#2aa78f 58%)}
+.throttle-thumb.ab{background:linear-gradient(#fff5dc 0 2px,#ffc55f 2px 42%,#743708 42% 58%,#ee7e23 58%)}
+.throttle-readout{font:700 11px/1 var(--font-ui);font-variant-numeric:tabular-nums;color:#eafff8;pointer-events:none}
+
+.touch-stick-zone{position:fixed;left:calc(8px + var(--sl));bottom:calc(6px + var(--sb));width:calc(112px*var(--k));height:calc(112px*var(--k));pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center}
+.touch-stick-base{position:relative;width:calc(108px*var(--k));height:calc(108px*var(--k));border-radius:50%;
+  background:radial-gradient(closest-side,rgba(2,10,17,.72) 34%,rgba(7,22,35,.5) 35% 93%,rgba(169,201,218,.75) 94% 97%,transparent 98%)}
+/* Four direction marks on the gate */
+.touch-stick-base::before{content:"";position:absolute;inset:9%;background:var(--teal);opacity:.8;
+  clip-path:polygon(50% 0,56% 7%,50% 5%,44% 7%,50% 0,50% 100%,44% 93%,50% 95%,56% 93%,50% 100%,50% 50%,0 50%,7% 44%,5% 50%,7% 56%,0 50%,100% 50%,93% 56%,95% 50%,93% 44%,100% 50%,50% 50%)}
+.touch-stick-base.dragging{background:radial-gradient(closest-side,rgba(2,10,17,.72) 34%,rgba(7,40,46,.55) 35% 93%,var(--teal) 94% 97%,transparent 98%)}
+.touch-stick-knob{position:absolute;left:50%;top:50%;width:calc(48px*var(--k));height:calc(48px*var(--k));margin:calc(-24px*var(--k)) 0 0 calc(-24px*var(--k));clip-path:var(--oct);
+  background:conic-gradient(from -22.5deg,#b9d3df 0 45deg,#7f9fb0 0 90deg,#4d6b7d 0 135deg,#2c4557 0 180deg,#203646 0 225deg,#2f495b 0 270deg,#587688 0 315deg,#93b2c1 0)}
+.touch-stick-knob::after{content:"";position:absolute;inset:21%;clip-path:var(--oct);background:radial-gradient(circle,var(--teal) 0 18%,#0a1b28 19% 26%,transparent 27%),linear-gradient(145deg,#3c5a6c,#122736)}
+.touch-stick-base.dragging .touch-stick-knob::after{background:radial-gradient(circle,#eafff8 0 22%,#0a1b28 23% 30%,transparent 31%),linear-gradient(145deg,#2f8d80,#0d3841)}
+
+.touch-ui .chip-btn{border:0;border-radius:0;font-family:var(--font-ui);letter-spacing:.02em;clip-path:polygon(6px 0,100% 0,100% calc(100% - 6px),calc(100% - 6px) 100%,0 100%,0 6px);
+  background:linear-gradient(145deg,rgba(150,215,235,.26),transparent 50%),rgba(7,22,35,.8)}
+.touch-ui .chip-btn.pro-active{background:linear-gradient(145deg,rgba(255,200,110,.4),transparent 55%),rgba(74,46,10,.85)}
+.touch-ui .checklist-launch-btn{min-height:44px;border-radius:0;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);font:800 14px/1 var(--font-ui);letter-spacing:.03em}
+@media (min-height:500px){.touch-controls{--k:1.3}.touch-tactical-cluster{bottom:calc(16px + var(--sb))}.touch-stick-zone{bottom:calc(16px + var(--sb));left:calc(16px + var(--sl))}.touch-throttle-rail{top:66px}}
+@media (prefers-reduced-motion:reduce){#tbtn-flare.alert{animation:none}}

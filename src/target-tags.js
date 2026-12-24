@@ -13,7 +13,7 @@ export function targetTags(ctx,w,h,short) {
     ctx.save();
     ctx.textAlign='center';ctx.textBaseline='middle';
     ctx.font='bold '+sz+'px Consolas,monospace';
-    const low=short?76:121,high=h-(short?32:90);
+    const low=short?112:121,high=h-(short?32:90);
     for(const t of pending.sort((a,b)=>Number(b.selected)-Number(a.selected))){
       const {x,y,r,title,caption,color,accent,selected}=t;
       const width=ctx.measureText(title).width+13;

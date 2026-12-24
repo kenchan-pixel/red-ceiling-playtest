@@ -1,5 +1,6 @@
 import { drawSternPlan } from './approach-director.js';
 import { renderFlightRecorder } from './flight-recorder.js';
+import { touchText } from './touch-text.js';
 
 const element=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -53,7 +54,8 @@ export function drawFlightReport(sim,r,earned,waveBest) {
   const grade=element('debrief-hero-grade');
   grade.textContent=r.grade??'—';
   grade.classList.toggle('no-grade',!won);
-  const mode=sim.practiceFinal?'PRACTICE':down?'BLACK BOX':won?'RECOVERED':'INCOMPLETE';
+  const hint=sim.controls.shouldShowTouchUI()?touchText:text=>text;
+  const mode=sim.trial?'TEST FLIGHT':sim.practiceFinal?'PRACTICE':down?'BLACK BOX':won?'RECOVERED':'INCOMPLETE';
   element('debrief-kicker').textContent=mode+'   /   '+sim.spec.code+'   /   '+clock(r.timeSec);
   element('debrief-title').textContent=r.title;
   const hook=r.touchdown?.site==='carrier';
@@ -62,13 +64,13 @@ export function drawFlightReport(sim,r,earned,waveBest) {
   actuals(r);
   renderFlightRecorder(sim.recorder,down);
   const detail=element('debrief-detail');
-  detail.textContent=won?'':r.detail;
+  detail.textContent=won?'':hint(r.detail);
   detail.hidden=won;
   const note=element('debrief-coach');
   note.textContent=won&&r.touchdown?.site==='airbase'
     ? 'Runway  /  '+(Math.abs(r.touchdown.x)<=9?'8':'4')+' pts for centreline (±9 m) + '+
       (r.sinkRateMs<3.4?'8':'4')+' for descent (under 3.4 m/s).'
-    : r.coachTip??'';
+    : hint(r.coachTip??'');
   note.classList.toggle('hidden',!note.textContent);
   const meter=element('grade-meter');
   meter.hidden=!won;
@@ -86,6 +88,14 @@ export function drawFlightReport(sim,r,earned,waveBest) {
   } else {
     lines.textContent=down?'MIA   /   Recover safely to earn a grade':'INC   /   Mission requirements unmet';
   }
+  const addLine=(text,className)=>{
+    const line=document.createElement('p');
+    line.className=className;
+    line.textContent=text;
+    lines.appendChild(line);
+  };
+  if(won&&r.aceKiller)addLine(r.aceKiller==='player'?'✦ ACE DOWN':'ACE DOWN · KITE-2','bonus-hit');
+  if(sim.trial)addLine('TEST FLIGHT / Progress not saved','bonus-missed');
   const reward=element('claim-refit');
   reward.hidden=earned<=0;
   reward.textContent='+'+earned+' FLEET PT     /     OPEN HANGAR   ↗';

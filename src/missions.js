@@ -4,7 +4,7 @@
 
 import * as THREE from '../vendor/three.module.min.js';
 import { createEnemyAircraftMesh } from './aircraft-mesh.js';
-import { KTS_TO_MS } from './missions-data.js';
+import { KTS_TO_MS, RECOVERY_SITES } from './missions-data.js';
 import { RELAYS } from './coastal-radar.js';
 import { SupportFlight } from './wingman.js';
 import { tankerMesh } from './tanker.js';
@@ -279,6 +279,7 @@ export class MissionController {
     this.cleanChain=this.bestChain=0;
     this.lastGate=null;
     this.kills = 0;
+    this.aceKiller = null;
     this.nextRingIndex = 0;
     this.phaseIndex = 0;
     this.hasPrevPlayerPos = false;
@@ -320,7 +321,7 @@ export class MissionController {
       return 'Remaining: '+(this.rings.length-this.nextRingIndex)+' gates'+(phase.timeTrial?' on the clock.':' in the corridor.');
     }
     if (phase.type === 'AIR_INTERCEPT') {
-      const alive = this.enemies.filter((e) => e.alive).length;
+      const alive = this.enemies.filter((e) => e.alive && !e.optional).length;
       return `Remaining: ${alive} hostile aircraft in active wave.`;
     }
     if (phase.type === 'STRIKE_TARGET') {
@@ -565,7 +566,7 @@ export class MissionController {
 
   getSelectableTargets() {
     const phase = this.getCurrentPhase();
-    const aliveAir = this.enemies.filter((e) => e.alive);
+    const aliveAir = this.enemies.filter((e) => e.alive && !e.disengaged);
     const aliveGnd = this.strikeTargets.filter((t) => t.alive);
     if (phase?.type === 'AIR_INTERCEPT') return aliveAir;
     if (phase?.type === 'STRIKE_TARGET') return aliveGnd;
@@ -587,6 +588,7 @@ export class MissionController {
       const speedMs = (def.speedKts ?? 290) * KTS_TO_MS;
       this.enemies.push({
         inbound,bomber,
+        optional: Boolean(def.optional),
         callsign: def.callsign,
         personality: def.personality ?? 'PATROL',
         isGround: false,
@@ -1425,7 +1427,7 @@ export class MissionController {
       this.seekerLocked = false;
     }
 
-    if (phase && phase.type === 'AIR_INTERCEPT' && this.enemies.every((e) => !e.alive)) {
+    if (phase && phase.type === 'AIR_INTERCEPT' && this.enemies.every((e) => !e.alive || e.optional)) {
       if (this.sortie.id === 'endless') {
         const kills = this.kills;
         this.clearAll();
@@ -1451,6 +1453,8 @@ export class MissionController {
       if (this.sortie.id === 'sortie-12') sim.breakStorm();
       if (next && next.type === 'AIR_INTERCEPT') {
         sim.pushRadio('AWACS HALCYON', 'Second wave inbound. Check your radar and turn to intercept.');
+      } else if (next && next.type === 'RUNWAY_RECOVERY' && this.getOptionalAce()) {
+        sim.pushRadio('FLEET', 'Both bombers are down. The fleet is safe. Land now or chase the ace.');
       } else if (next && next.type === 'RUNWAY_RECOVERY') {
         sim.pushRadio('BOREALIS TOWER', next.requiredSite === 'carrier'
           ? 'Airspace clear! Return to CV-14 Borealis. Gear and hook down — catch a wire.'
@@ -1473,7 +1477,40 @@ export class MissionController {
       this.startCurrentPhase();
     }
 
+    this.updateBreakOff(dt, sim);
     this.updateProjectiles(dt, sim);
+  }
+
+  // The live optional target that may still be fought, if any.
+  getOptionalAce() {
+    return this.enemies.find((e) => e.optional && e.alive && !e.disengaged) ?? null;
+  }
+
+  // Going home ends the optional fight for good: gear down near a recovery site,
+  // or six steady seconds towards one with the ace behind.
+  updateBreakOff(dt, sim) {
+    const ace = this.getOptionalAce();
+    if (!ace || this.getCurrentPhase()?.type !== 'RUNWAY_RECOVERY') return;
+    const { position: pos, velocity: vel, gearDown } = sim.physics;
+    const acePos = ace.mesh.root.position;
+    const speed = Math.hypot(vel.x, vel.z);
+    const aceBehind = (acePos.x - pos.x) * vel.x + (acePos.z - pos.z) * vel.z < 0;
+    let near = false, homing = false;
+    for (const s of Object.values(RECOVERY_SITES)) {
+      const dx = s.x - pos.x, dz = s.z - pos.z, dist = Math.hypot(dx, dz);
+      near ||= dist <= 3500;
+      homing ||= aceBehind && dx * vel.x + dz * vel.z > 0.87 * dist * speed;
+    }
+    ace.homeSec = homing ? (ace.homeSec ?? 0) + dt : 0;
+    if (!(near && gearDown) && ace.homeSec < 6) return;
+    ace.disengaged = true;
+    ace.leaveSec = 12;
+    if (this.selectedTarget === ace) {
+      this.selectedTarget = this.lockedTarget = null;
+      this.lockProgress = 0;
+      this.seekerLocked = false;
+    }
+    sim.pushRadio('FLEET', 'The ace is breaking off north. Bring her home.');
   }
 
   updateStrikeTargets(dt, sim) {
@@ -1509,6 +1546,12 @@ export class MissionController {
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       const pos = enemy.mesh.root.position;
+      if (enemy.disengaged && (enemy.leaveSec -= dt) <= 0) {
+        // Out of the fight: no explosion and no kill credit.
+        enemy.alive = false;
+        this.group.remove(enemy.mesh.root);
+        continue;
+      }
       const fwd = this._tmpFwd.copy(enemy.velocity).normalize();
 
       let targetPos = playerPos;
@@ -1534,7 +1577,7 @@ export class MissionController {
         const right=sim.physics.getRightVector(this._tmpV1);
         sim.audio.playFlyby?.(relative.dot(right),Math.sqrt(rangeSq),enemy.inbound);
       }
-      if(enemy.countermeasures && enemy.defenceCooldown<=0 && !bomber) {
+      if(enemy.countermeasures && enemy.defenceCooldown<=0 && !bomber && !enemy.disengaged) {
         const threat=this.missiles.find(m=>m.fromPlayer&&m.target===enemy&&
           !m.seducedBy&&m.mesh.position.distanceToSquared(pos)<920**2);
         // A close gun pass can also panic a pilot into spending a pack.
@@ -1564,6 +1607,7 @@ export class MissionController {
         const side=enemy.evadeSide;
         desired.set(-fwd.z*side,.28,fwd.x*side).normalize();
       }
+      if(enemy.disengaged) desired.set(0,.3,-1).normalize();
 
       // Dual-distance forward terrain-height lookahead (250m and 550m).
       const maxAheadTerrain = Math.max(
@@ -1601,7 +1645,7 @@ export class MissionController {
         this.spawnSmokePuff(pos, '#ebf3fa', 2.2, 2.6);
       }
 
-      if (enemy.inbound || bomber) continue;
+      if (enemy.inbound || bomber || enemy.disengaged) continue;
       enemy.fireCooldown -= dt;
       enemy.missileCooldown -= dt;
       const aimDot = blended.dot(targetPos.clone().sub(pos).normalize());
@@ -1662,7 +1706,7 @@ export class MissionController {
 
       if (!remove && b.fromPlayer) {
         for (const e of this.enemies) {
-          if (!e.alive) continue;
+          if (!e.alive || e.disengaged) continue;
           if (b.mesh.position.distanceTo(e.mesh.root.position) < 22) {
             e.hp -= 24;
             this.spawnExplosion(b.mesh.position, 0.35);
@@ -1717,7 +1761,7 @@ export class MissionController {
       let targetPos = null;
 
       if (m.fromPlayer) {
-        if (m.target && m.target.alive) {
+        if (m.target && m.target.alive && !m.target.disengaged) {
           targetPos = this.getTargetPos(m.target);
           if(m.seducedBy && m.spoofTime>0 && m.seducedBy.life>0){
             m.spoofTime-=dt;
@@ -1790,12 +1834,12 @@ export class MissionController {
 
       if (!remove && m.fromPlayer) {
         for (const e of this.enemies) {
-          if (!e.alive) continue;
+          if (!e.alive || e.disengaged) continue;
           if (m.mesh.position.distanceTo(e.mesh.root.position) < 30) {
             e.hp -= m.fromWing ? 70 : sim.spec.id === 'ix-24' ? 150 : 120;
             this.spawnExplosion(e.mesh.root.position, 1.4);
             remove = true;
-            if (e.hp <= 0) this.destroyEnemy(e, sim);
+            if (e.hp <= 0) this.destroyEnemy(e, sim, m.fromWing ? 'wing' : 'player');
             break;
           }
         }
@@ -1845,9 +1889,10 @@ export class MissionController {
     }
   }
 
-  destroyEnemy(enemy, sim) {
+  destroyEnemy(enemy, sim, by = 'player') {
     if (!enemy.alive) return;
     enemy.alive = false;
+    if (enemy.optional) this.aceKiller = by;
     if(enemy.inbound) enemy.mesh.root.visible=false;
     else {
       this.lastSplash=fallingAirframe(this,enemy);

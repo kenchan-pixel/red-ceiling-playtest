@@ -2,6 +2,7 @@
 // arctic sea, CV-14 Borealis carrier, Boreal Airbase, and Red Ceiling radar net.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { haze, hazeUniforms } from './sun-haze.js';
 import { FT_TO_M } from './missions-data.js';
 import { buildRadarChain, RELAYS, sweepAzimuth } from './coastal-radar.js';
 import { fitBorealis } from './fleet.js';
@@ -646,6 +647,7 @@ export class WorldTerrain {
     geo.setAttribute('sunAccess',horizon);
     const mat = new THREE.MeshStandardMaterial({roughness:.91, metalness:0});
     mat.onBeforeCompile = shader => {
+      hazeUniforms(shader);
       shader.uniforms.uStone = { value: stone };
       shader.uniforms.uBiome = this.biome;
       shader.uniforms.uRockSun = this.rockSun;
@@ -749,6 +751,7 @@ export class WorldTerrain {
       uFogDensity: { value: 0.000155 },
       uShoreTex: { value: this.shoreTex },
       uBiome: this.biome,
+      ...haze,
       uWorldMin: { value: new THREE.Vector2(WORLD_BOUNDS.minX, WORLD_BOUNDS.minZ) },
       uWorldSize: { value: new THREE.Vector2(TERRAIN_WIDTH, TERRAIN_LENGTH) },
     };
@@ -780,6 +783,8 @@ export class WorldTerrain {
         uniform float uBiome;
         uniform vec2 uWorldMin;
         uniform vec2 uWorldSize;
+        uniform float uHaze;
+        uniform vec3 uHazeGlow;
         varying vec3 vWorldPos;
 
         float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -822,6 +827,16 @@ export class WorldTerrain {
           }
           vec3 reflSky = mix(uFogColor*.61, uShallowColor*1.15, smoothstep(.05,.73,R.y));
           reflSky += uSunColor*pow(max(0.,dot(R,uSunDir)),34.)*.31;
+          // A low sun lays one broken road of light across deep, quieter water.
+          vec2 sunFlat=normalize(uSunDir.xz);
+          float road=0.;
+          if(uHaze>0.) {
+            vec3 lowSky=mix(uFogColor,uHazeGlow,pow(max(dot(normalize(R.xz),sunFlat),0.),4.));
+            reflSky=mix(reflSky,mix(lowSky,uDeepColor*1.6,smoothstep(.0,.55,R.y)),uHaze);
+            float along=max(dot(normalize(-V.xz),sunFlat),0.);
+            float broken=smoothstep(.36,.66,ripple*.6+detail*.12+n1z*.4+.2*pow(along,700.));
+            road=uHaze*pow(along,110.)*mix(broken,.62,smoothstep(700.,2600.,length(cameraPosition-vWorldPos)))*smoothstep(.95,.3,V.y);
+          }
           vec3 darkRock=mix(uDeepColor*.57,uShallowColor,.33+.35*n1z);
           vec3 col=mix(uDeepColor,uShallowColor,.28+.28*n2x+.25*n2z);
           col=mix(col,mix(reflSky,darkRock,bank),.075+F*.69);
@@ -831,7 +846,8 @@ export class WorldTerrain {
           float glint=.18*pow(nh,220.)+3.4*pow(nh,1600.);
           col += uSunColor*glint*(.26+ripple*1.8)*(1.-bank*.92);
           float crest=smoothstep(.735,.95,ripple*.63+detail*.32+n1z*.22);
-          col += vec3(.14,.25,.29)*crest;
+          col += vec3(.14,.25,.29)*crest*(1.-.75*uHaze);
+          col = mix(col,uHazeGlow*1.45,road*.82*(1.-bank));
 
           // Shoreline surf & thin glacial shelf ice from precomputed HEIGHT_GRID mask.
           if (sUv.x >= 0.0 && sUv.x <= 1.0 && sUv.y >= 0.0 && sUv.y <= 1.0) {
@@ -876,7 +892,8 @@ export class WorldTerrain {
           }
           float dist = length(cameraPosition - vWorldPos);
           float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 0.95));
+          vec3 air=mix(uFogColor,uHazeGlow,uHaze*pow(max(dot(-V,normalize(uSunDir)),0.),3.));
+          col = mix(col, air, clamp(fogFactor, 0.0, 0.95));
 
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>

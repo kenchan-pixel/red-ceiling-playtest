@@ -66,7 +66,7 @@
           <div>
             <div class="menu-kicker-row">
               <div class="menu-kicker">OPERATION: BOREAL CEILING // CV-14 BOREALIS</div>
-              <span id="app-version" class="version-badge">v3.0</span>
+              <span id="app-version" class="version-badge">v3.5-a2</span>
             </div>
             <h1 class="menu-title">WIRE <span>THREE</span></h1>
             <p class="menu-subtitle">6 CAMPAIGNS &nbsp; / &nbsp; 30 MISSIONS &nbsp; / &nbsp; ENDLESS</p>
@@ -189,7 +189,7 @@
         <div class="modal-header-row">
           <div class="modal-title-group">
             <div class="modal-title">AVIONICS &amp; CONTROL SETTINGS</div>
-            <span id="settings-version" class="modal-version">v3.0</span>
+            <span id="settings-version" class="modal-version">v3.5-a2</span>
           </div>
           <button id="btn-settings-close" class="btn-ghost small-btn" type="button">DONE</button>
         </div>
@@ -347,30 +347,23 @@
         <div id="touch-stick-base" class="touch-stick-base">
           <div id="touch-stick-knob" class="touch-stick-knob"></div>
         </div>
-        <div class="touch-hint">PITCH / ROLL</div>
       </div>
 
       <!-- Right thumb tactical buttons -->
       <div class="touch-tactical-cluster">
-        <div class="touch-row">
-          <button id="tbtn-yaw-l" class="tbtn tbtn-sm" type="button">YAW L</button>
-          <button id="tbtn-yaw-r" class="tbtn tbtn-sm" type="button">YAW R</button>
-          <button id="tbtn-lock" class="tbtn tbtn-sm" type="button">LOCK</button>
-        </div>
-        <div class="touch-row">
-          <button id="tbtn-gear" class="tbtn tbtn-sm" type="button">GEAR</button>
-          <button id="tbtn-flap" class="tbtn tbtn-sm" type="button">FLAP</button>
-          <button id="tbtn-flare" class="tbtn tbtn-sm tbtn-amber" type="button">FLARE</button>
-        </div>
-        <div class="touch-row">
-          <button id="tbtn-msl" class="tbtn tbtn-lg tbtn-cyan" type="button">MSL</button>
-          <button id="tbtn-fire" class="tbtn tbtn-xl tbtn-red" type="button">FIRE</button>
-        </div>
+        <button id="tbtn-yaw-l" class="tbtn" type="button" aria-label="Yaw left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5 4 12l6 7"/><path d="M4 12h9a7 7 0 0 1 7 7"/></svg><span>YAW</span></button>
+        <button id="tbtn-yaw-r" class="tbtn" type="button" aria-label="Yaw right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 6 7-6 7"/><path d="M20 12h-9a7 7 0 0 0-7 7"/></svg><span>YAW</span></button>
+        <button id="tbtn-lock" class="tbtn" type="button" aria-label="Next target"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="solid" d="m12 8 4 4-4 4-4-4z"/></svg><span>LOCK</span></button>
+        <button id="tbtn-gear" class="tbtn" type="button" aria-label="Landing gear"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2h16M12 2v16M12 9l6-7M6 18h12"/><path class="solid" d="M2 13h5v10H2zM17 13h5v10h-5z"/></svg><span>GEAR</span></button>
+        <button id="tbtn-flap" class="tbtn" type="button" aria-label="Flaps"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M1 9c2-5 9-5 14-1l-1 4H4C2 12 1 11 1 9z"/><path d="m16 11 6 8" style="stroke-width:3"/></svg><span>FLAP</span></button>
+        <button id="tbtn-flare" class="tbtn tbtn-round" type="button" aria-label="Flare"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="m12 2 2 6 6-2-4 5 6 3-7 1 1 7-4-5-4 5 1-7-7-1 6-3-4-5 6 2z"/></svg><span>FLARE</span></button>
+        <button id="tbtn-msl" class="tbtn tbtn-round tbtn-pips" type="button" aria-label="Missile"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="solid" d="M12 1c2 2 2.6 4 2.6 6v8l3.4 4v3l-4.200-1.500h-3.600L6 22v-3l3.400-4V7c0-2 .6-4 2.600-6z"/></svg><span>MSL</span></button>
+        <button id="tbtn-fire" class="tbtn tbtn-round" type="button" aria-label="Fire cannon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 1v7M12 16v7M1 12h7M16 12h7"/><circle class="solid" cx="12" cy="12" r="1.500" style="fill:#fff"/></svg><span>FIRE</span></button>
       </div>
 
       <!-- Right-edge continuous throttle slider + AB + BRK -->
       <div class="touch-throttle-rail">
-        <button id="tbtn-ab" class="tbtn tbtn-rail tbtn-amber" type="button">AB</button>
+        <button id="tbtn-ab" class="tbtn tbtn-rail" type="button" aria-label="Afterburner"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 5 6 7 6 13a6 6 0 0 1-12 0c0-3 2-4 2.500-7 2 1 2.500 2 2.500 4 1.500-2 2-5 1-10z"/></svg><span>AB</span></button>
         <div id="touch-throttle-track" class="throttle-slider-wrap" role="slider" aria-label="Throttle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="55">
           <input id="touch-throttle-slider" class="sr-only-slider" type="range" min="0" max="100" step="1" value="55" tabindex="-1" aria-hidden="true">
           <div class="throttle-track">
@@ -380,7 +373,7 @@
           </div>
           <span id="touch-throttle-val" class="throttle-readout">55%</span>
         </div>
-        <button id="tbtn-brk" class="tbtn tbtn-rail" type="button">BRK</button>
+        <button id="tbtn-brk" class="tbtn tbtn-rail" type="button" aria-label="Airbrake"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18M6 18l9-12 4 3-6 9"/></svg><span>BRK</span></button>
       </div>
     </div>
   </div>

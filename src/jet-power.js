@@ -1,5 +1,6 @@
 import * as T from '../vendor/three.module.min.js';
 import { joinParts } from './airframe.js';
+import { hazeUniforms } from './sun-haze.js';
 
 // The centre body's vertices already share aircraft-local coordinates.
 // Darken the skin itself so a stain follows this jet through a roll or trap.
@@ -9,6 +10,7 @@ export function weatherEngineCover(body) {
     if(!panel.material.isMeshStandardMaterial || panel.material.transparent)continue;
     const mat=panel.material=panel.material.clone();
     mat.onBeforeCompile=shader=>{
+      hazeUniforms(shader);
       shader.uniforms.wear=wear;
       shader.uniforms.heat=heat;
       shader.vertexShader='varying vec3 station;\n'+shader.vertexShader.replace(

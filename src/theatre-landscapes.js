@@ -1,6 +1,12 @@
 import * as T from '../vendor/three.module.min.js';
 import { passes } from './campaigns.js';
 
+const HIGH_TIDE={zenith:'#16356f',mid:'#5f5fa6',horizon:'#dc8178',sunDir:[-.115,.135,-.97],sunColor:'#ffa155',sunIntensity:5,
+  hemiSky:'#8ea4e6',hemiGround:'#3b3159',rimColor:'#7fa6ff',rimIntensity:1.05,
+  fogColor:'#8583b4',fogDensity:.000185,haze:.92,hazeColor:'#ff9a52',
+  cloudCount:16,cloudBaseY:960,cloudOpacity:.34,cloudTint:'#f3b3a4',
+  waterDeep:'#052a52',waterShallow:'#12789a',crosswindX:1.1,swell:.4};
+
 // Every sector uses the same nautical datum and carrier approach. Inland relief,
 // horizon, coastal geometry and the strike corridor belong to each theatre.
 export function weatherForSortie(sortie,preset){
@@ -36,6 +42,8 @@ export function weatherForSortie(sortie,preset){
       fogColor:'#345b7d',hemiSky:'#a3b8eb',hemiGround:'#132038',waterDeep:'#081933',waterShallow:'#186274',
       auroraIntensity:1.55,rimIntensity:1.28,snowIntensity:.22});
   }
+  // HIGH TIDE is flown home into the last hour of light.
+  if(sortie.id==='sortie-21')return {...preset,...theme,...HIGH_TIDE,auroraIntensity:0,snowIntensity:0,id:'HIGH_TIDE'};
   return {...preset,auroraIntensity:0,snowIntensity:0,...theme,id:sector+'-'+preset.id};
 }
 

@@ -78,6 +78,7 @@ const CRASH_REASONS = {
   CARRIER_ISLAND: 'CARRIER ISLAND IMPACT',
   CARRIER_HULL: 'CARRIER HULL IMPACT',
   INSUFFICIENT_ROTATION: 'INSUFFICIENT ROTATION AT LAUNCH',
+  DIVE_AFTER_LAUNCH: 'DIVED INTO SEA AFTER LAUNCH',
   TERRAIN_CFIT: 'TERRAIN IMPACT (CFIT)',
   WATER_IMPACT: 'WATER IMPACT',
   LOW_SPEED_STALL: 'LOW-SPEED AERODYNAMIC STALL',
@@ -518,12 +519,15 @@ class RunwayLandingSystem {
     if (systems.fuelPct <= 0.1) {
       reason = CRASH_REASONS.FUEL_EXHAUSTED;
       detail = 'Engine flameout after fuel exhaustion led to forced impact.';
-    } else if (this.launchGraceTimer > 0 && ground.surface === 'water') {
+    } else if (this.launchGraceTimer > 0 && ground.surface === 'water' && !this.rotationAchieved) {
       reason = CRASH_REASONS.INSUFFICIENT_ROTATION;
       detail = 'Aircraft departed CV-14 bow without rotating nose up (hold S to 10° pitch).';
     } else if (physics.stalling || iasKts < (physics.flapsDown ? 98 : 125)) {
       reason = CRASH_REASONS.LOW_SPEED_STALL;
       detail = `Lost lift below critical airspeed (${iasKts} KTS) prior to impact.`;
+    } else if (this.launchGraceTimer > 0 && ground.surface === 'water') {
+      reason = CRASH_REASONS.DIVE_AFTER_LAUNCH;
+      detail = `Climbed off CV-14, then descended into the sea with the nose at ${Math.round(physics.pitchDeg)}° pitch at impact.`;
     }
 
     this.lastOutcome = this.makeCrash(reason, detail, baseReport);
@@ -562,6 +566,7 @@ class RunwayLandingSystem {
     if (t.includes('SINK RATE')) return 'Keep descent under 7.2 m/s (add throttle to arrest sink rate on final).';
     if (t.includes('WING STRIKE')) return 'Level wings below ±16° bank before main wheels touch deck.';
     if (t.includes('OVERSPEED')) return 'Deploy flaps (F) and airbrake (B) to cross threshold below 200 KTS.';
+    if (t.includes('AFTER LAUNCH')) return 'After the climb, level the nose at the horizon. Do not keep pushing it down.';
     if (t.includes('ROTATION')) return 'Hold S on catapult bow exit until +10° pitch, then climb past 200 FT before leveling.';
     if (t.includes('FUEL')) return 'Throttle out of afterburner (Tab) during cruise and divert to Boreal Base on low reserve.';
     if (t.includes('STALL')) return 'Lower nose and add full power when airspeed approaches red stall band.';

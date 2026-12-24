@@ -220,6 +220,7 @@ class FlightGameLoop {
     this.physics.crosswindX = weather.crosswindX ?? 0;
 
     this.practiceFinal = false;
+    if (!startImmediately) this.trial = false;
     this.arrestSpeed = 0;
     this.landing.reset();
     this.mission.loadSortie(this.currentSortie);
@@ -333,19 +334,10 @@ class FlightGameLoop {
     this.rafId = requestAnimationFrame(tick);
   }
 
+  // The on-screen button is the Space key: same throttle rule, no assists.
   triggerCatapultFromUI() {
     this.audio.unlock();
-    if (this.state !== 'DECK_READY') return;
-    this.controls.setThrottle(Math.max(0.92, this.controls.throttle));
-    this.controls.setAfterburner(true);
-    const pwr = this.controls.getEffectivePower();
-    this.physics.throttle = pwr.rawThrottle;
-    this.physics.afterburner = pwr.afterburner;
-    if (this.landing.tryTriggerCatapult(this.physics, this.controls)) {
-      this.state = 'CATAPULT_ROLL';
-      this.pushRadio('CAT 1 SHOOTER', 'Launch! Rotate nose up to 10° (S) on bow exit.');
-      this.hooks.onStateChange?.(this.state, this);
-    }
+    if (this.state === 'DECK_READY') this.controls.queueAction('fireOrCatapult');
   }
 
   toggleCamera() {
@@ -390,6 +382,7 @@ class FlightGameLoop {
       if(this.currentSortie.id==='sortie-13')outcomeReport.challenge+=' · '+this.mission.contactBreaks+' breaks';
       if(this.currentSortie.id==='sortie-14')outcomeReport.challenge+=' · '+this.mission.dropMisses+' misses';
     }
+    if (outcomeReport.missionSuccess) outcomeReport.aceKiller = this.mission.aceKiller;
     this.lastOutcome = outcomeReport;
     this.state = outcomeReport.outcome;
     this.lookBackHeld = false;
@@ -490,7 +483,8 @@ class FlightGameLoop {
     }
     this.lookBackHeld = Boolean(input.lookBack);
 
-    if (this.controls.consumeAction('gear') && !this.landing.rollout && (this.state === 'FLYING' || this.state === 'DECK_READY')) {
+    // Gear cannot retract on deck, so the action is dropped there.
+    if (this.controls.consumeAction('gear') && !this.landing.rollout && this.state === 'FLYING') {
       this.physics.gearDown = !this.physics.gearDown;
       this.physics.hookDown = this.physics.gearDown;
     }

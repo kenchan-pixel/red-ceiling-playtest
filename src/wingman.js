@@ -91,7 +91,8 @@ export class SupportFlight {
 
   update(dt,sim) {
     const p=sim.physics,m=sim.mission;
-    const show=m.getCurrentPhase()?.type!=='RUNWAY_RECOVERY' && sim.state==='FLYING' &&
+    // Kite stays for as long as there is still an optional fight to cover.
+    const show=(m.getCurrentPhase()?.type!=='RUNWAY_RECOVERY' || m.getOptionalAce?.()) && sim.state==='FLYING' &&
       !(p.gearDown&&p.radarAltFt<150);
     this.cooldown=Math.max(0,this.cooldown-dt);
     this.remaining=Math.max(0,this.remaining-dt);

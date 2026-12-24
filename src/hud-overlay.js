@@ -12,6 +12,10 @@ import { missionCue, specialSight } from './special-instruments.js';
 import { predictCarrierTouchdown } from './runway-landing.js';
 import { drawDirector } from './approach-director.js';
 
+function aceCue(ace, p) {
+  return 'FLEET SAFE · LAND OR CHASE ACE ' + (ace.mesh.root.position.distanceTo(p.position) / 1000).toFixed(1) + ' KM';
+}
+
 export function getRearMirrorRect(w, h, touchActive) {
   if (w >= 900 && h >= 500) {
     return { x: w - 224, y: 44, w: 208, h: 74 };
@@ -177,22 +181,24 @@ export class HudOverlay {
     ctx.fillText(`HDG ${String(Math.round(hdg) % 360).padStart(3, '0')}°`, cx, topY + (layout.isShort ? 34 : 40));
 
     const phase = sim.mission.getCurrentPhase();
-    if (phase && sim.state !== 'LANDED' && sim.state !== 'CRASHED' && this.height >= 340) {
+    if (phase && sim.state !== 'LANDED' && sim.state !== 'CRASHED' && this.height >= 280) {
       const p = sim.physics;
       const app = sim.controls.settings.landingGuide && sim.landing.getActiveApproachData(p, sim.mission);
+      const ace = phase.type === 'RUNWAY_RECOVERY' ? sim.mission.getOptionalAce?.() : null;
       let cue = sim.practiceFinal ? 'PRACTICE / TRAP ON CV-14' : phase.label;
       if (sim.currentSortie.id === 'sortie-02' && phase.type === 'AIR_INTERCEPT' && sim.elapsedSec < 100)
         cue = 'INTERCEPT '+sim.mission.kills+'/5 · BONUS '+Math.ceil(100-sim.elapsedSec)+'s';
       if (sim.currentSortie.id === 'sortie-03' && phase.type === 'STRIKE_TARGET' && !sim.mission.kills) cue = 'RADAR FIRST · DELAY SAM 20s';
       if (sim.state === 'DECK_READY' && sim.controls.settings.takeoffGuide) cue = p.throttle >= 0.85 || p.afterburner ? '02  /  LAUNCH READY' : '01  /  THROTTLE 85%+';
-      else if (sim.state === 'FLYING' && sim.controls.settings.flightMode === 'EASY' && ['AIR_INTERCEPT','STRIKE_TARGET'].includes(phase.type)) {
+      else if (sim.state === 'FLYING' && sim.controls.settings.flightMode === 'EASY' && (['AIR_INTERCEPT','STRIKE_TARGET'].includes(phase.type) || (ace && !(p.gearDown && app?.site === 'carrier' && app.distKm < 2.5)))) {
         const fire = layout.touchActive ? 'TAP MSL' : 'PRESS R';
         if (sim.mission.missileInbound) cue = layout.touchActive ? 'MISSILE · TAP FLARE + TURN' : 'MISSILE · X + TURN';
         else if (sim.mission.selectedTarget?.evading>0 && sim.systems.ammoGun>0 && sim.mission.selectedTarget.mesh.root.position.distanceTo(p.position)<760) cue = layout.touchActive?'AIM AT LEAD · HOLD FIRE':'AIM AT LEAD · HOLD SPACE';
         else if (sim.mission.seekerLocked && sim.systems.ammoMissile > 0) cue = 'LOCKED · ' + fire;
         else if (sim.mission.lockProgress > 0 && sim.mission.lockProgress < 1) cue = 'TRACK TARGET · ' + Math.floor(sim.mission.lockProgress * 100) + '%';
+        else if (ace) cue = aceCue(ace, p);
       }
-      else if (app && app.distKm < 2.5 && app.site === 'carrier') {
+      else if (app && app.distKm < 2.5 && app.site === 'carrier' && (!ace || p.gearDown)) {
         const offset = Math.round(Math.abs(app.lateralOffsetM));
         const shortFinal=app.alongDist<520 ? this.deckForecast : null;
         cue = sim.landing.rollout ? 'HOOK DOWN  /  POWER UP'
@@ -213,6 +219,7 @@ export class HudOverlay {
           : app.altErrM < -6 ? 'LOW · RAISE NOSE'
           : 'ON GLIDE · HOLD 140–160 KT';
       }
+      else if (ace && sim.state === 'FLYING') cue = aceCue(ace, p);
       if (sim.state === 'FLYING') {
         const m=sim.mission;
         cue=missionCue(sim,layout.touchActive)||cue;
@@ -233,7 +240,7 @@ export class HudOverlay {
           const range=Math.min(...m.enemies.filter(e=>e.alive && (e.inbound || e.bomber)).map(e=>e.mesh.root.position.distanceTo({x:0,y:100,z:700})));
           if (Number.isFinite(range)) cue='CV-14 '+(range/1000).toFixed(1)+' KM  /  '+cue;
         }
-        const units = phase.type==='AIR_INTERCEPT' ? m.enemies : phase.type==='STRIKE_TARGET' ? m.strikeTargets : [];
+        const units = phase.type==='AIR_INTERCEPT' ? m.enemies.filter(e=>!e.optional) : phase.type==='STRIKE_TARGET' ? m.strikeTargets : [];
         const count=units.length || sim.currentSortie.phases.length;
         const done=units.length ? units.filter(e=>!e.alive).length : m.phaseIndex;
         const stride=Math.min(28,160/count);
@@ -575,7 +582,7 @@ export class HudOverlay {
     }
 
     for (const enemy of sim.mission.enemies) {
-      if (!enemy.alive) continue;
+      if (!enemy.alive || enemy.disengaged) continue;
       const ePos = enemy.mesh.root.position;
       const distM = ePos.distanceTo(sim.physics.position);
       const scr = this.projectToScreen(ePos, sim.camera);
@@ -585,7 +592,7 @@ export class HudOverlay {
         const locked = isSelected && sim.mission.seekerLocked;
         const pixelSize = h * 4.8 / (Math.max(distM,1) * Math.tan(sim.camera.fov * Math.PI / 360));
         const box = Math.min(h * .14, Math.max(isSelected ? 22 : 14, pixelSize));
-        const color = locked ? '#ff5360' : isSelected ? '#ffc55a' : '#ff7682';
+        const color = locked ? '#ff5360' : enemy.optional ? '#c99bff' : isSelected ? '#ffc55a' : '#ff7682';
         const sz=layout.isShort?10:13;
         ctx.save();
         ctx.lineJoin='round';
@@ -601,7 +608,7 @@ export class HudOverlay {
         const range = distM < 1000 ? Math.round(distM)+' M' : (distM/1000).toFixed(1)+' KM';
         const breaking=enemy.evading>0 && sim.systems.ammoGun>0 && distM<760;
         const info=locked?(breaking?'FLARES · GUN':'IR LOCK'):'ACQ '+Math.round(sim.mission.lockProgress*100)+'%';
-        const label=enemy.bomber?'BOMBER':enemy.inbound?'MISSILE':enemy.callsign;
+        const label=enemy.bomber?'BOMBER':enemy.inbound?'MISSILE':enemy.optional?'OPTIONAL ACE':enemy.callsign;
         tags.mark(scr.x,scr.y,box,label+'   '+range,color,isSelected,
           sim.mission.lockProgress>.2?info:'',breaking?'#ffd386':color);
         ctx.restore();
@@ -633,7 +640,7 @@ export class HudOverlay {
           }
         }
       } else {
-        this.drawEdgeArrow(ctx, w, h, scr, '#ff4757', null);
+        this.drawEdgeArrow(ctx, w, h, scr, enemy.optional ? '#c99bff' : '#ff4757', enemy.optional ? 'ACE' : null);
       }
     }
 
@@ -727,7 +734,7 @@ export class HudOverlay {
     const fwd = p.getForwardVector(new THREE.Vector3());
     let banditBehind = false;
     for (const enemy of sim.mission.enemies) {
-      if (!enemy.alive) continue;
+      if (!enemy.alive || enemy.disengaged) continue;
       const toE = enemy.mesh.root.position.clone().sub(p.position);
       const dist = toE.length();
       if (dist > 10 && dist < 3500) {
@@ -776,7 +783,11 @@ export class HudOverlay {
 
     const p = sim.physics;
     const rotated = Boolean(sim.landing.rotationAchieved) && (p.position.y >= 56 || (p.pitchDeg >= 8.5 && p.vsiFpm > 600));
-    const text = rotated ? (layout.touchActive ? 'CLIMB OK · TAP GEAR' : 'CLIMB OK — LEVEL & GEAR UP (G)') : (layout.touchActive ? 'PULL STICK DOWN · +10°' : 'PITCH +10° ROTATE (HOLD S)');
+    // After rotation ask only for what is still down.
+    if (rotated && !p.gearDown && !p.flapsDown) return;
+    const text = !rotated ? (layout.touchActive ? 'PULL STICK DOWN · +10°' : 'PITCH +10° ROTATE (HOLD S)')
+      : p.gearDown ? (layout.touchActive ? 'CLIMB OK · TAP GEAR' : 'CLIMB OK — LEVEL & GEAR UP (G)')
+      : (layout.touchActive ? 'CLIMB OK · TAP FLAP' : 'CLIMB OK — FLAPS UP (F)');
     const color = rotated ? '#5effc8' : '#ffb84d';
     const y = layout.isPortrait ? Math.round(h * 0.56) : layout.isShort ? Math.round(h * 0.62) : Math.round(h * 0.66);
 
@@ -1071,7 +1082,7 @@ export class HudOverlay {
       ctx.textAlign = 'left';
       ctx.font = 'bold 10px Consolas, monospace';
       ctx.fillStyle = s.bingoFuel || fd?.level === 'crit' ? '#ff4757' : fd?.level === 'warn' ? '#ffb84d' : '#5effc8';
-      ctx.fillText(fd ? `FUEL ${Math.round(s.fuelPct)}% ${fd.siteLabel}` : `FUEL ${Math.round(s.fuelPct)}%`, px + 8, py + 16);
+      ctx.fillText(fd && panelW >= 260 ? `FUEL ${Math.round(s.fuelPct)}% ${fd.siteLabel}` : `FUEL ${Math.round(s.fuelPct)}%`, px + 8, py + 16);
       ctx.fillStyle = s.hullPct < 45 ? '#ff4757' : '#4db8ff';
       ctx.fillText(fd ? `${fd.statusText}` : `HULL ${Math.round(s.hullPct)}%`, px + 8, py + 33);
 

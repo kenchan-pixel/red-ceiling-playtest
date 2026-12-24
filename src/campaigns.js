@@ -61,6 +61,7 @@ function expeditionSorties({flight,trap,recover}) {
       const type=threats[i][4];
       if(type==='missile')Object.assign(e,{inbound:true,speedKts,hp:55});
       if(type==='bomber')Object.assign(e,{bomber:true,speedKts:260,hp:130});
+      if(type==='optional')e.optional=true;
     });
     return p;
   };
@@ -92,10 +93,10 @@ function expeditionSorties({flight,trap,recover}) {
     [raid('STOP THREE ANTI-SHIP MISSILES','WAVE',[
       [-90,150,-4090,'PATROL','missile'],[210,204,-5920,'PATROL','missile'],[-205,171,-8090,'PATROL','missile']],390),trap],
     {wingSupport:true,callsign:'CV-14'});
-  add(21,'HIGH TIDE','Bomber intercept · Split altitude','HIGH_OVERCAST',[775,-890,390,61],
-    'The escort is a decoy. Stop both bombers before they reach the fleet, then clear the ace.',
-    [raid('CUT OFF BOMBERS BEFORE CV-14','MAUL',[
-      [-210,780,-5250,'PATROL','bomber'],[370,1020,-7940,'PATROL','bomber'],[670,510,-4290,'ACE']]),recover],
+  add(21,'HIGH TIDE','Stop both bombers · Ace optional','HIGH_OVERCAST',[775,-890,390,61],
+    'The escort is a decoy. Stop both bombers before they reach the fleet. After that the choice is yours.',
+    [raid('STOP BOTH BOMBERS · ACE OPTIONAL','MAUL',[
+      [-210,780,-5250,'PATROL','bomber'],[370,1020,-7940,'PATROL','bomber'],[670,510,-4290,'ACE','optional']]),recover],
     {wingSupport:true,callsign:'FLEET'});
   add(22,'FIRELINE','Fleet counterstrike · Return to carrier','DUSK_STRIKE',[97,-600,349,54],
     'Hit both frigates low and stop their final missile salvo. Bring the jet back aboard.',

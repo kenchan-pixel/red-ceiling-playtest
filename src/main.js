@@ -10,6 +10,7 @@ import { storeSortie, showSortieLog } from './sortie-log.js';
 import { drawFlightReport } from './flight-report.js';
 import { changeRefit, fleetLedger, nextAssignment, nextCampaignMission, outfittedJet, prerequisite } from './pilot-career.js';
 import { fillControls, wireControls } from './control-settings.js';
+import { touchText } from './touch-text.js';
 
 class RedCeilingApp {
   constructor() {
@@ -55,6 +56,8 @@ class RedCeilingApp {
     } else if (params.get('practice') === 'carrier') {
       this.game.startFinalPractice();
       this.game.togglePause();
+    } else if (params.has('try')) {
+      this.startTrial(params.get('try'));
     }
 
     if ((params.get('brief')||params.get('mission')) && !shot && this.game.state === 'MENU') {
@@ -86,6 +89,19 @@ class RedCeilingApp {
     orient();
     document.querySelector('.sortie-card.selected')?.scrollIntoView({block:'nearest'});
     this.game.start();
+  }
+
+  // ?try=N opens one sortie, unlocked, for testing. Nothing it does is saved.
+  startTrial(code) {
+    const sortie = CAMPAIGN_SORTIES.find(s => s.campaign && s.code === code.padStart(2, '0'));
+    if (!sortie) return;
+    this.selectedSortieId = sortie.id;
+    this.renderSortieCards();
+    this.fitAircraft(ORDERS[sortie.id][0]);
+    this.syncAircraftUI(this.game.spec);
+    this.game.loadSortie(sortie.id, true);
+    this.game.trial = true;
+    this.game.togglePause();
   }
 
   renderSortieCards() {
@@ -294,10 +310,14 @@ class RedCeilingApp {
 
     document.getElementById('btn-catapult-launch')?.addEventListener('click', () => this.game.triggerCatapultFromUI());
 
-    document.getElementById('btn-resume')?.addEventListener('click', () => this.game.togglePause());
+    document.getElementById('btn-resume')?.addEventListener('click', () => {
+      this.game.audio.unlock();
+      this.game.togglePause();
+    });
     const retry=()=>{
       this.closeSettings();
       if (this.game.practiceFinal) return this.game.startFinalPractice();
+      if (this.game.trial) return this.game.loadSortie(this.game.currentSortie.id,true);
       if (prerequisite(this.game.currentSortie,this.loadBestGrades())) {
         this.selectedSortieId=nextAssignment(this.loadBestGrades()).id;
         this.game.loadSortie(this.selectedSortieId,false);
@@ -331,7 +351,7 @@ class RedCeilingApp {
       document.querySelector('.sortie-card.selected')?.scrollIntoView({block:'nearest'});
     });
     document.getElementById('btn-debrief-next')?.addEventListener('click', () => {
-      if(!this.game.lastOutcome?.missionSuccess||this.game.practiceFinal||this.game.isStagedShot)return;
+      if(!this.game.lastOutcome?.missionSuccess||this.game.practiceFinal||this.game.isStagedShot||this.game.trial)return;
       const next = nextCampaignMission(this.game.currentSortie.id);
       if(!next||prerequisite(CAMPAIGN_SORTIES.find(v=>v.id===next),this.loadBestGrades()))return;
       this.selectedSortieId = next;
@@ -433,7 +453,6 @@ class RedCeilingApp {
     const touchEnabled = this.game.controls.shouldShowTouchUI();
     document.body.classList.toggle('touch-ui', touchEnabled);
     if (touchEl) touchEl.classList.toggle('hidden', !this.game.isTouchVisible());
-    document.getElementById('tbtn-lock')?.classList.toggle('hidden', Boolean(this.game.controls.settings.autoLock));
   }
 
   updateCameraChip(mode) {
@@ -480,15 +499,20 @@ class RedCeilingApp {
       cut.disabled=s.engineIsolated;
       cut.innerHTML=s.engineIsolated
         ? 'R ENGINE OFF <small>LEAK SEALED · NO AB</small>'
-        : 'H &nbsp; CUT R ENGINE <small>STOP LEAK · LOSE AB</small>';
+        : (sim.controls.shouldShowTouchUI()?'':'H &nbsp; ')+'CUT R ENGINE <small>STOP LEAK · LOSE AB</small>';
     }
   }
 
   syncTouchButtons(sim) {
     const p = sim.physics;
-    const fire=document.getElementById('tbtn-msl');
+    const missile=document.getElementById('tbtn-msl'),label=missile.querySelector('span');
     const action=sim.mission.getCurrentPhase()?.type==='RESCUE_DROP'?'DROP':'MSL';
-    if(fire.textContent!==action)fire.textContent=action;
+    if(label.textContent!==action)label.textContent=action;
+    missile.classList.toggle('locked', Boolean(sim.mission.seekerLocked) && sim.systems.ammoMissile>0);
+    document.getElementById('tbtn-flare').classList.toggle('alert', Boolean(sim.mission.missileInbound) && sim.systems.ammoFlare>0);
+    this.syncAmmoRim('fire', sim.systems.ammoGun, sim.systems.spec.ammoGun);
+    this.syncAmmoRim('msl', sim.systems.ammoMissile, sim.systems.spec.ammoMissile, true);
+    this.syncAmmoRim('flare', sim.systems.ammoFlare, sim.systems.spec.ammoFlare);
     document.getElementById('tbtn-gear')?.classList.toggle('active', p.gearDown);
     document.getElementById('tbtn-flap')?.classList.toggle('active', p.flapsDown);
     document.getElementById('tbtn-brk')?.classList.toggle('active', Boolean(p.airbrake || sim.controls.touch.brkHold));
@@ -497,13 +521,62 @@ class RedCeilingApp {
       burner.disabled=!sim.systems.getPerformanceFactors().abAllowed;
       burner.classList.toggle('active',!burner.disabled && Boolean(p.afterburner || sim.controls.afterburner));
     }
+    this.syncTacticalCluster(sim);
+  }
+
+  // The rim of a weapon button empties with its ammunition.
+  syncAmmoRim(name, left, full, pips=false) {
+    const key=left+'/'+full, button=document.getElementById('tbtn-'+name);
+    if(button.dataset.ammo===key)return;
+    button.dataset.ammo=key;
+    button.style.setProperty('--ammo', String(full>0 ? Math.min(1, left/full) : 0));
+    if(pips){
+      button.style.setProperty('--n', String(Math.max(1, full)));
+      button.style.setProperty('--gap', full>1 ? '12deg' : '0deg');
+    }
+    button.classList.toggle('tbtn-empty', left<=0);
+  }
+
+  // Show only what the flight phase needs. Hidden buttons keep their space so
+  // the others never move, and let go of anything they were holding.
+  syncTacticalCluster(sim) {
+    const p = sim.physics, flying = sim.state === 'FLYING';
+    const yaw = flying && (p.gearDown || Boolean(sim.currentSortie.gusts) || Boolean(sim.systems.engineIsolated));
+    const show = {
+      'yaw-l': yaw, 'yaw-r': yaw,
+      lock: flying && !sim.controls.settings.autoLock,
+      gear: flying, flare: flying, msl: flying, fire: flying,
+      flap: flying && (p.gearDown || p.flapsDown),
+    };
+    const touch = sim.controls.touch;
+    const release = {
+      fire: () => { touch.fireHold = false; },
+      'yaw-l': () => { if (touch.yaw > 0) touch.yaw = 0; },
+      'yaw-r': () => { if (touch.yaw < 0) touch.yaw = 0; },
+    };
+    for (const [name, visible] of Object.entries(show)) {
+      const button = document.getElementById('tbtn-' + name);
+      if (!button || button.classList.contains('tbtn-off') === !visible) continue;
+      button.classList.toggle('tbtn-off', !visible);
+      if (!visible) {
+        button.classList.remove('active');
+        release[name]?.();
+      }
+    }
   }
 
   updateChecklistProgress(sim) {
     const p = sim.physics;
     const pwr = sim.controls.getEffectivePower();
     document.getElementById('chk-gear')?.classList.toggle('done', p.gearDown && p.flapsDown);
-    document.getElementById('chk-thr')?.classList.toggle('done', pwr.rawThrottle >= 0.85 || pwr.afterburner);
+    const ready = pwr.rawThrottle >= 0.85 || pwr.afterburner;
+    document.getElementById('chk-thr')?.classList.toggle('done', ready);
+    const launch = document.getElementById('btn-catapult-launch');
+    if (launch) {
+      const label = ready ? 'CATAPULT LAUNCH' : 'THROTTLE TO 85%';
+      if (launch.textContent !== label) launch.textContent = label;
+      launch.classList.toggle('dimmed', !ready);
+    }
   }
 
   updateChecklistVisibility(state, sim) {
@@ -549,11 +622,12 @@ class RedCeilingApp {
 
     if (state === 'PAUSED') {
       document.querySelector('#pause-overlay .modal-card').scrollTop=0;
-      document.getElementById('pause-sortie-info').textContent = sim.practiceFinal
+      const info = sim.practiceFinal
         ? 'CV-14 / 1.2 KM FINAL / Gear and flaps down. Hold 140-160 KT, follow the green gates and aim for two red and two white lights.'
         : sim.currentSortie.title + ' / ' + (sim.mission.getCurrentPhase()?.label ?? 'Return to base')+
         (sim.prevStateBeforePause==='DECK_READY'?
           (sim.controls.shouldShowTouchUI()?'  ·  85% → CATAPULT → pull stick ↓ → GEAR + FLAP':'  ·  Hold Shift → Space → pull S → G + F'):'');
+      document.getElementById('pause-sortie-info').textContent = sim.controls.shouldShowTouchUI() ? touchText(info) : info;
     }
     this.updateChecklistVisibility(state, sim);
 
@@ -595,6 +669,15 @@ class RedCeilingApp {
     }
   }
 
+  saveHonour(sortieId, key) {
+    try {
+      const data = JSON.parse(globalThis.localStorage.getItem(HONOURS_KEY));
+      const book = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      book[sortieId] = { ...book[sortieId], [key]: true };
+      globalThis.localStorage.setItem(HONOURS_KEY, JSON.stringify(book));
+    } catch {}
+  }
+
   renderDebrief(report) {
     if (!report) return;
     const isMissionSuccess = Boolean(report.missionSuccess && report.outcome==='LANDED');
@@ -602,7 +685,8 @@ class RedCeilingApp {
     const next=CAMPAIGN_SORTIES.find(v=>v.id===nextCampaignMission(this.game.currentSortie.id));
     const wasLocked=prerequisite(next,this.loadBestGrades());
     const awardsBefore=campaignAwards(this.loadBestGrades());
-    if (isMissionSuccess && report.grade && !this.game.isStagedShot && !this.game.practiceFinal) {
+    if (isMissionSuccess && report.grade && !this.game.isStagedShot && !this.game.practiceFinal && !this.game.trial) {
+      if (report.aceKiller === 'player') this.saveHonour(this.game.currentSortie.id, 'ace');
       this.saveBestGrade(this.game.currentSortie.id, report.grade);
       storeSortie(this.game,report,this.hangar().points-before);
       const elapsed=this.game.mission.trialTime;
@@ -619,7 +703,7 @@ class RedCeilingApp {
       waveBest = this.game.mission.kills;
       try {
         waveBest=Math.max(waveBest,Number(localStorage.getItem('rc_wave_best'))||0);
-        if (!this.game.isStagedShot) localStorage.setItem('rc_wave_best',waveBest);
+        if (!this.game.isStagedShot && !this.game.trial) localStorage.setItem('rc_wave_best',waveBest);
       } catch {}
     }
     const patch=campaignAwards(this.loadBestGrades()).find(c=>!awardsBefore.includes(c));
@@ -631,7 +715,7 @@ class RedCeilingApp {
 
     // Only unlock NEXT SORTIE when the sortie's mission objectives were actually completed!
     const go=document.getElementById('btn-debrief-next');
-    go.classList.toggle('hidden',!isMissionSuccess||this.game.practiceFinal||this.game.isStagedShot||!next);
+    go.classList.toggle('hidden',!isMissionSuccess||this.game.practiceFinal||this.game.isStagedShot||this.game.trial||!next);
     if(next)go.textContent=(wasLocked?'UNLOCKED ':'NEXT ')+next.code+'  ›';
   }
 
@@ -643,7 +727,7 @@ class RedCeilingApp {
     if (this.game.state === 'LANDED' || this.game.state === 'CRASHED') return;
 
     cs.textContent = callsign;
-    txt.textContent = this.game.controls.shouldShowTouchUI() ? text.replace('hit SPACE', 'tap CATAPULT') : text;
+    txt.textContent = this.game.controls.shouldShowTouchUI() ? touchText(text) : text;
     banner.classList.remove('hidden');
     clearTimeout(this.radioTimeout);
     this.radioTimeout = setTimeout(() => banner.classList.add('hidden'), 6500);
@@ -651,8 +735,9 @@ class RedCeilingApp {
 }
 
 export { RedCeilingApp, nextCampaignMission };
-export const APP_VERSION = 'v3.0';
+export const APP_VERSION = 'v3.5-a2';
 const GRADES_KEY = 'red_ceiling_grades_v1';
+const HONOURS_KEY = 'rc_honours_v1';
 const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
 
 new RedCeilingApp();

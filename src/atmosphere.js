@@ -1,6 +1,7 @@
 // Custom GLSL sky dome with arctic aurora curtains, sun disc halo, fog, lighting, and volumetric clouds.
 
 import * as THREE from '../vendor/three.module.min.js';
+import { haze, setHaze } from './sun-haze.js';
 
 function hash2D(ix, iy, seed) {
   let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
@@ -113,6 +114,7 @@ export class AtmosphereSystem {
       uClouds: { value: cloudField() },
       uWeather: { value: .35 },
       uTime: { value: 0.0 },
+      ...haze,
     };
 
     const skyMat = new THREE.ShaderMaterial({
@@ -138,6 +140,8 @@ export class AtmosphereSystem {
         uniform sampler2D uClouds;
         uniform float uWeather;
         uniform float uTime;
+        uniform float uHaze;
+        uniform vec3 uHazeGlow;
         varying vec3 vWorldDir;
 
         void main() {
@@ -149,6 +153,13 @@ export class AtmosphereSystem {
           // Below-horizon reflection tint using ascending smoothstep edges only.
           if (d.y < 0.0) {
             col = mix(uHorizon * 0.72, uZenith * 0.45, smoothstep(0.0, 0.35, -d.y));
+          }
+
+          // Light pools on the horizon below a low sun and leaves the far side cool.
+          if (uHaze > 0.0) {
+            float az = max(dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)), 0.0);
+            float low = exp(-abs(d.y) * 5.2);
+            col = mix(col, uHazeGlow * (1.0 + 0.5 * pow(az, 12.0)), uHaze * low * (0.12 + 0.88 * pow(az, 2.6)));
           }
 
           // Sun halo and crisp disc.
@@ -167,6 +178,11 @@ export class AtmosphereSystem {
             col=mix(col,highCloud,veil*(.64+uWeather*.27));
           }
           col += uSunColor * (pow(sunDot,1900.)*1.6+smoothstep(.99969,.99984,sunDot)*5.)*(1.-uWeather*.87);
+
+          if (uHaze > 0.0) {
+            float disc = max(dot(d, normalize(uSunDir)), 0.0);
+            col += uHaze * (uSunColor * 0.5 * pow(disc, 260.0) + vec3(2.6, 1.35, 0.34) * smoothstep(0.99905, 0.99935, disc));
+          }
 
           // Striated vertical polar aurora curtains (high-frequency filaments).
           if (uAurora > 0.01 && d.y > 0.05) {
@@ -232,6 +248,7 @@ export class AtmosphereSystem {
   }
 
   applyWeather(preset) {
+    setHaze(preset);
     this.skyUniforms.uZenith.value.set(preset.zenith);
     this.skyUniforms.uMid.value.set(preset.mid);
     this.skyUniforms.uHorizon.value.set(preset.horizon);
@@ -286,7 +303,7 @@ export class AtmosphereSystem {
       for (let p = 0; p < puffs; p++) {
         const mat = new THREE.SpriteMaterial({
           map: this.cloudTex,
-          color: preset.id === 'DUSK_STRIKE' ? '#f0c4a8' : preset.id === 'POLAR_NIGHT' ? '#36586e' : preset.id === 'BLIZZARD' ? '#b69498':'#e4eef7',
+          color: preset.cloudTint ? preset.cloudTint : preset.id === 'DUSK_STRIKE' ? '#f0c4a8' : preset.id === 'POLAR_NIGHT' ? '#36586e' : preset.id === 'BLIZZARD' ? '#b69498':'#e4eef7',
           transparent: true,
           opacity: (preset.cloudOpacity ?? 0.55) * (0.65 + rand() * 0.35),
           depthWrite: false,
