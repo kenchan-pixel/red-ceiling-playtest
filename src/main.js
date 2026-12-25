@@ -541,9 +541,8 @@ class RedCeilingApp {
   // the others never move, and let go of anything they were holding.
   syncTacticalCluster(sim) {
     const p = sim.physics, flying = sim.state === 'FLYING';
-    const yaw = flying && (p.gearDown || Boolean(sim.currentSortie.gusts) || Boolean(sim.systems.engineIsolated));
     const show = {
-      'yaw-l': yaw, 'yaw-r': yaw,
+      'yaw-l': flying, 'yaw-r': flying,
       lock: flying && !sim.controls.settings.autoLock,
       gear: flying, flare: flying, msl: flying, fire: flying,
       flap: flying && (p.gearDown || p.flapsDown),
@@ -735,9 +734,9 @@ class RedCeilingApp {
 }
 
 export { RedCeilingApp, nextCampaignMission };
-export const APP_VERSION = 'v3.5-a2';
+export const APP_VERSION = 'v3.5-a3';
 const GRADES_KEY = 'red_ceiling_grades_v1';
 const HONOURS_KEY = 'rc_honours_v1';
 const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
 
-new RedCeilingApp();
+if (typeof document !== 'undefined' && document.getElementById('gl-canvas')) new RedCeilingApp();
